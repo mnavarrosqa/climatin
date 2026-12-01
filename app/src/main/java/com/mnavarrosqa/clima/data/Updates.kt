@@ -14,7 +14,14 @@ import java.net.URL
 
 /** Una versión publicada en el repo público de versiones. */
 @Serializable
-data class AppRelease(val versionName: String, val versionCode: Long, val apkUrl: String, val notes: String?)
+data class AppRelease(
+    val versionName: String,
+    val versionCode: Long,
+    val apkUrl: String,
+    val notes: String?,
+    /** La ofrece Google Play (ver [PlayUpdates]): se actualiza por Play, sin APK ni nombre de versión. */
+    val fromPlay: Boolean = false,
+)
 
 /**
  * Busca versiones nuevas en GitHub Releases (repo público, solo con los APK). Si la app se instaló

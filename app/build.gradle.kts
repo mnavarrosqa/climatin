@@ -13,10 +13,10 @@ android {
         applicationId = "com.mnavarrosqa.clima"
         minSdk = 26
         targetSdk = 36
-        versionCode = 97
+        versionCode = 98
         // Solo español e inglés: evita que las librerías sumen traducciones que la app no tiene.
         resourceConfigurations += listOf("es", "en")
-        versionName = "1.40.1"
+        versionName = "1.41.0"
     }
 
     signingConfigs {
@@ -119,6 +119,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Aviso de versión nueva para quien instaló desde Google Play (ver PlayUpdates).
+    implementation("com.google.android.play:app-update-ktx:2.1.0")
     // Para pasarle el pronóstico al reloj (Wear OS Data Layer).
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")

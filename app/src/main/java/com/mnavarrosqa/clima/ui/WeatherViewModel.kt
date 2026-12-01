@@ -141,21 +141,37 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     fun recheckUpdates() {
         // Al abrir, el inicio y la vuelta a la pantalla piden a la vez: con una consulta alcanza.
         if (updatesJob?.isActive == true) return
-        updatesJob = viewModelScope.launch { publishUpdate(Updates.check(getApplication<Application>(), force = false)) }
+        updatesJob = viewModelScope.launch { publishUpdate(findUpdate(force = false)) }
+    }
+
+    /** La de GitHub para la versión que se instaló por fuera de Play; la de Play para la de Play. */
+    private suspend fun findUpdate(force: Boolean): AppRelease? {
+        val app = getApplication<Application>()
+        Updates.check(app, force)?.let { return it }
+        val fromPlay = withContext(Dispatchers.IO) { !com.mnavarrosqa.clima.BuildConfig.SELF_UPDATE || Updates.installedFromPlay(app) }
+        return if (fromPlay) com.mnavarrosqa.clima.data.PlayUpdates.check(app) else null
     }
 
     private fun publishUpdate(release: AppRelease?) {
         _update.value = release
-        _updatePrompt.value = release?.takeUnless { Updates.isDismissed(getApplication<Application>(), it) }
+        // Una de Play ya bajada se vuelve a ofrecer aunque se haya dicho "Después": si no, quedaba
+        // bajada sin instalar hasta la próxima versión.
+        _updatePrompt.value = release?.takeUnless {
+            Updates.isDismissed(getApplication<Application>(), it) && !(it.fromPlay && com.mnavarrosqa.clima.data.PlayUpdates.ready.value)
+        }
     }
 
     fun checkForUpdates() {
         viewModelScope.launch {
             _updateMessage.value = tr("Buscando…", "Checking…")
-            val release = Updates.check(getApplication<Application>(), force = true)
+            val release = findUpdate(force = true)
             publishUpdate(release)
             _updateMessage.value = if (release != null) {
-                tr("Hay una versión nueva: ${release.versionName}", "New version available: ${release.versionName}")
+                if (release.versionName.isBlank()) {
+                    tr("Hay una versión nueva en Google Play", "A new version is available on Google Play")
+                } else {
+                    tr("Hay una versión nueva: ${release.versionName}", "New version available: ${release.versionName}")
+                }
             } else {
                 tr("Tenés la última versión", "You're up to date")
             }

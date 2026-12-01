@@ -31,7 +31,7 @@ Todos los avisos (lluvia, alertas del SMN, resumen diario, cambios bruscos, hora
 
 ## Actualizaciones
 
-La versión que se instala desde fuera de la tienda consulta cada pocas horas la lista pública de versiones en GitHub para avisar si hay una nueva. Esa consulta no incluye tu ubicación ni ningún dato tuyo. La versión de Google Play no hace esta consulta: ahí actualiza la tienda.
+La versión que se instala desde fuera de la tienda consulta cada pocas horas la lista pública de versiones en GitHub para avisar si hay una nueva. Esa consulta no incluye tu ubicación ni ningún dato tuyo. La versión de Google Play no hace esta consulta: le pregunta a la tienda del teléfono (Google Play) si hay una versión nueva para avisarte y bajarla, sin enviar tu ubicación ni ningún dato tuyo.
 
 ## Contacto
 

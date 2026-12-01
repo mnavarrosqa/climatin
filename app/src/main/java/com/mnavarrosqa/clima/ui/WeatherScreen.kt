@@ -11,6 +11,7 @@ import com.mnavarrosqa.clima.ui.theme.HeroLine
 import com.mnavarrosqa.clima.ui.theme.SkyBackdrop
 import com.mnavarrosqa.clima.data.PlacePhoto
 import com.mnavarrosqa.clima.data.PlacePhotos
+import com.mnavarrosqa.clima.data.PlayUpdates
 import androidx.compose.animation.Crossfade
 import com.mnavarrosqa.clima.data.shortHour
 import com.mnavarrosqa.clima.data.windText
@@ -939,10 +940,22 @@ private fun WeatherPager(
         ) {
             shownRelease?.let { release ->
                 // El avance se lee adentro del aviso: así cada pedacito bajado no recompone el pronóstico.
+                val activity = LocalContext.current as? android.app.Activity
                 UpdateBanner(
                     release,
-                    progressFlow = viewModel.updateProgress,
-                    onUpdate = { viewModel.downloadUpdate(release) },
+                    progressFlow = if (release.fromPlay) PlayUpdates.progress else viewModel.updateProgress,
+                    readyFlow = if (release.fromPlay) PlayUpdates.ready else null,
+                    onUpdate = {
+                        if (!release.fromPlay) {
+                            viewModel.downloadUpdate(release)
+                        } else if (activity == null || !PlayUpdates.start(activity)) {
+                            // Si Play no deja empezar la descarga acá, se abre la página de la app.
+                            runCatching {
+                                activity?.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(AppShare.PLAY_URL)))
+                            }
+                        }
+                    },
+                    onRestart = { activity?.let(PlayUpdates::restart) },
                     onDismiss = viewModel::dismissUpdate,
                 )
             }
@@ -1525,8 +1538,17 @@ fun ForecastContent(
 
 /** Aviso de versión nueva, arriba del pronóstico. */
 @Composable
-private fun UpdateBanner(release: AppRelease, progressFlow: StateFlow<Float?>, onUpdate: () -> Unit, onDismiss: () -> Unit) {
+private fun UpdateBanner(
+    release: AppRelease,
+    progressFlow: StateFlow<Float?>,
+    onUpdate: () -> Unit,
+    onDismiss: () -> Unit,
+    /** Solo la de Play: ya bajada, falta reiniciar. */
+    readyFlow: StateFlow<Boolean>? = null,
+    onRestart: () -> Unit = {},
+) {
     val progress by progressFlow.collectAsStateWithLifecycle()
+    val ready = readyFlow?.collectAsStateWithLifecycle()?.value == true
     // Como una notificación: ícono de la app, quién avisa y qué hay de nuevo.
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1560,7 +1582,12 @@ private fun UpdateBanner(release: AppRelease, progressFlow: StateFlow<Float?>, o
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        tr("Climatin ${release.versionName} está disponible", "Climatin ${release.versionName} is available"),
+                        when {
+                            ready -> tr("Lista para instalar", "Ready to install")
+                            // Play no dice el nombre de la versión.
+                            release.versionName.isBlank() -> tr("Hay una versión nueva de Climatin", "A new Climatin version is available")
+                            else -> tr("Climatin ${release.versionName} está disponible", "Climatin ${release.versionName} is available")
+                        },
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
@@ -1576,7 +1603,14 @@ private fun UpdateBanner(release: AppRelease, progressFlow: StateFlow<Float?>, o
                 )
             }
             val downloading = progress
-            if (downloading != null) {
+            if (ready) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text(tr("Después", "Later")) }
+                    Spacer(Modifier.width(4.dp))
+                    // Play cierra la app, la actualiza y la vuelve a abrir.
+                    Button(onClick = onRestart) { Text(tr("Reiniciar", "Restart")) }
+                }
+            } else if (downloading != null) {
                 // Mientras baja: barra de avance en vez de botones.
                 Spacer(Modifier.height(10.dp))
                 WavyProgress(
