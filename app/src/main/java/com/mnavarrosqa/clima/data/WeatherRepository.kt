@@ -588,14 +588,44 @@ class WeatherRepository private constructor(private val context: Context) {
      * sin elegir nada) sigue igual después de actualizar.
      */
     private fun chooseFirstUnits() {
-        if (prefs.getBoolean(KEY_UNITS_CHOSEN, false)) return
+        if (prefs.getBoolean(KEY_UNITS_CHOSEN, false)) {
+            fixUnitsFromLanguage()
+            return
+        }
         // Corre en el init, antes de que existan las demás propiedades: la carpeta se arma acá.
         val existing = prefs.all.isNotEmpty() || File(context.filesDir, "pronosticos").exists()
         if (!existing) {
             val use24h = runCatching { android.text.format.DateFormat.is24HourFormat(context) }.getOrDefault(true)
-            saveUnits(defaultUnitsFor(java.util.Locale.getDefault().country, use24h))
+            saveUnits(defaultUnitsFor(telephonyCountry() ?: java.util.Locale.getDefault().country, use24h))
         }
-        prefs.edit().putBoolean(KEY_UNITS_CHOSEN, true).apply()
+        prefs.edit().putBoolean(KEY_UNITS_CHOSEN, true).putBoolean(KEY_UNITS_COUNTRY_FIXED, true).apply()
+    }
+
+    /**
+     * El país de la SIM (o de la red): dónde vive la persona. El del idioma no sirve: muchos
+     * teléfonos en Latinoamérica vienen en "Español (Estados Unidos)" y salían °F y millas.
+     */
+    private fun telephonyCountry(): String? = runCatching {
+        val phone = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        listOf(phone?.simCountryIso, phone?.networkCountryIso).firstOrNull { !it.isNullOrBlank() }?.uppercase()
+    }.getOrNull()
+
+    /**
+     * Una vez, para las instalaciones que eligieron por el idioma: si quedaron todas las unidades
+     * de Estados Unidos sin tocar y la SIM dice otro país, se pasan a las de ese país. Si la
+     * persona cambió alguna, no se toca nada.
+     */
+    private fun fixUnitsFromLanguage() {
+        if (prefs.getBoolean(KEY_UNITS_COUNTRY_FIXED, false)) return
+        prefs.edit().putBoolean(KEY_UNITS_COUNTRY_FIXED, true).apply()
+        val byLanguage = defaultUnitsFor(java.util.Locale.getDefault().country, true)
+        if (byLanguage.temperature != TemperatureUnit.FAHRENHEIT) return
+        val country = telephonyCountry() ?: return
+        val bySim = defaultUnitsFor(country, true)
+        if (bySim.temperature == TemperatureUnit.FAHRENHEIT) return
+        val current = readUnits()
+        if (current.copy(use24h = true) != byLanguage) return
+        saveUnits(defaultUnitsFor(country, current.use24h))
     }
 
     var units: UnitSettings
@@ -636,6 +666,8 @@ class WeatherRepository private constructor(private val context: Context) {
         private const val KEY_UNIT_DISTANCE = "unit_distance"
         /** Ya se resolvió con qué unidades arranca esta instalación (ver [chooseFirstUnits]). */
         private const val KEY_UNITS_CHOSEN = "unidades_elegidas"
+        /** Ya se revisó si las unidades salieron del idioma en vez del país (ver [fixUnitsFromLanguage]). */
+        private const val KEY_UNITS_COUNTRY_FIXED = "unidades_por_pais"
         private const val KEY_CITIES_AT = "ciudades_actualizadas"
 
         /** Primera vez: una ubicación conocida de hasta esto alcanza para arrancar. */

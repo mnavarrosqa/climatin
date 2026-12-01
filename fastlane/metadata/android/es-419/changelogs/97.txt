@@ -1,0 +1,1 @@
+Unidades: se eligen por el país de la SIM y no por el idioma. Con el teléfono en "Español (Estados Unidos)" salían °F y millas; quienes quedaron así sin tocar nada pasan a °C y km.
