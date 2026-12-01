@@ -19,6 +19,9 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -2017,10 +2020,17 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
         )
     }
     val todayBackground = surfaceInk().highlight
+    // En una sola columna, los 14 días hacían muy largo el recorrido hasta los detalles: se ven
+    // los primeros 3 y el resto con "Ver los 14 días". Con paneles hay lugar y van todos.
+    val singleColumn = LocalConfiguration.current.screenWidthDp.dp < TwoPaneWidth
+    val collapsible = singleColumn && days.size > SHOWN_DAYS
+    var expanded by rememberSaveable { mutableStateOf(false) }
     GlassCard(tr("Próximos ${days.size} días", "Next ${days.size} days")) {
         // Compacto junta las filas; la fila en sí no baja de 48 dp, que es lo que se toca.
         Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
-            days.forEachIndexed { index, day ->
+            @Composable
+            fun row(index: Int) {
+                val day = days[index]
                 val isToday = day.localDate == today
                 DayRow(
                     day,
@@ -2039,9 +2049,46 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
                         .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 6.dp),
                 )
             }
+            val first = if (collapsible) SHOWN_DAYS else days.size
+            for (index in 0 until first) row(index)
+            if (collapsible) {
+                AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
+                        for (index in first until days.size) row(index)
+                    }
+                }
+                val ink = surfaceInk()
+                val turn by animateFloatAsState(if (expanded) 180f else 0f, label = "flecha días")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(ClimaShapes.inner)
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (expanded) tr("Ver menos", "Show less") else tr("Ver los ${days.size} días", "Show all ${days.size} days"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ink.accent,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = ink.accent,
+                        modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn },
+                    )
+                }
+            }
         }
     }
 }
+
+/** Días que se ven de entrada en una sola columna; el resto, al tocar "Ver los 14 días". */
+private const val SHOWN_DAYS = 3
 
 @Composable
 private fun DayRow(
