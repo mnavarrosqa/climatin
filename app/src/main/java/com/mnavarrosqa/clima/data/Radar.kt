@@ -18,6 +18,7 @@ import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan
+import kotlin.math.roundToInt
 import kotlin.math.sinh
 
 /** Lluvia en una grilla para una hora: [values] en mm, fila por fila. */
@@ -33,7 +34,7 @@ class RadarList(val host: String, val frames: List<RadarImage>)
  * Mapa de lluvia. Dos fuentes: el radar de RainViewer (lo que se midió en las últimas dos horas,
  * donde hay cobertura) y la precipitación por hora de Open-Meteo en una grilla de puntos (lo que
  * calcula el modelo: cubre todo el mundo y llega al futuro). Ninguna pide clave. El fondo es el
- * mapa gris de Esri.
+ * mapa gris de Esri, con sus nombres en una capa aparte que va encima de la lluvia.
  */
 object RainMap {
     const val MIN_ZOOM = 4
@@ -223,7 +224,10 @@ object RainMap {
         }.getOrNull()
     }
 
-    /** Tesela del radar: color 2 ("universal"), suavizada y con la nieve aparte. */
+    /**
+     * Tesela del radar: color 2 ("universal"), suavizada y con la nieve aparte. Se deja el 2 y no
+     * una escala parecida a la del pronóstico: la API gratuita de RainViewer quedó limitada a esa.
+     */
     fun radarTileUrl(host: String, path: String, z: Int, x: Int, y: Int): String = "$host$path/256/$z/$x/$y/2/1_1.png"
 
     /** La tesela si ya está en memoria. */
@@ -259,18 +263,42 @@ object RainMap {
         return runCatching { tile.asAndroidBitmap().getPixel(x, y) ushr 24 != 0 }.getOrDefault(false)
     }
 
-    /**
-     * Celeste para llovizna, azul para lluvia, amarillo y rojo para lluvia fuerte. Más opacos que
-     * antes: sobre el mapa claro, la lluvia débil casi no se distinguía.
-     */
-    private fun rainColor(mm: Float): Int = when {
-        mm < 0.1f -> 0x00000000
-        mm < 0.5f -> 0x9981D4FA.toInt()
-        mm < 1.5f -> 0xB342A5F5.toInt()
-        mm < 4f -> 0xCC1E88E5.toInt()
-        mm < 8f -> 0xD9FFC107.toInt()
-        mm < 15f -> 0xE0FF7043.toInt()
-        else -> 0xE6E53935.toInt()
+    // Escala de lluvia en mm por hora: azul para la ligera, violeta y magenta para la moderada,
+    // amarillo para la fuerte y casi blanco para la extrema. Entre dos marcas el color se
+    // interpola: sobre el mapa oscuro queda un degradado continuo y no escalones. La opacidad
+    // sube con la intensidad: la llovizna apenas vela el mapa y lo fuerte se ve de lejos.
+    private val RAIN_STOPS_MM = floatArrayOf(0.1f, 0.6f, 1.5f, 3f, 5f, 8f, 15f, 25f)
+    private val RAIN_STOPS_COLOR = intArrayOf(
+        0x7356A8FF,
+        0x993D7EFF.toInt(),
+        0xB37A5CFF.toInt(),
+        0xC2B44CF0.toInt(),
+        0xCCE040C8.toInt(),
+        0xD6FFD23C.toInt(),
+        0xDEFFEC9A.toInt(),
+        0xE6FFFBF2.toInt(),
+    )
+
+    /** Color (ARGB, semitransparente) de [mm] por hora; transparente si no llega a 0,1 mm. */
+    fun rainColor(mm: Float): Int {
+        // Al revés a propósito: un NaN también queda transparente.
+        if (!(mm >= RAIN_STOPS_MM[0])) return 0
+        val last = RAIN_STOPS_MM.lastIndex
+        if (mm >= RAIN_STOPS_MM[last]) return RAIN_STOPS_COLOR[last]
+        var i = 0
+        while (mm >= RAIN_STOPS_MM[i + 1]) i++
+        val t = (mm - RAIN_STOPS_MM[i]) / (RAIN_STOPS_MM[i + 1] - RAIN_STOPS_MM[i])
+        return lerpArgb(RAIN_STOPS_COLOR[i], RAIN_STOPS_COLOR[i + 1], t)
+    }
+
+    private fun lerpArgb(a: Int, b: Int, t: Float): Int {
+        var result = 0
+        for (shift in intArrayOf(24, 16, 8, 0)) {
+            val from = (a ushr shift) and 0xFF
+            val to = (b ushr shift) and 0xFF
+            result = result or ((from + (to - from) * t).roundToInt().coerceIn(0, 255) shl shift)
+        }
+        return result
     }
 
     /**
@@ -281,6 +309,13 @@ object RainMap {
         val layer = if (dark) "World_Dark_Gray_Base" else "World_Light_Gray_Base"
         return "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/$layer/MapServer/tile/$z/$y/$x"
     }
+
+    /**
+     * Nombres de ciudades y límites del mapa oscuro de Esri, en teselas transparentes: van encima
+     * de la lluvia para que se sigan leyendo. Mismo servidor y mismo orden z/y/x que el fondo.
+     */
+    fun labelsTileUrl(z: Int, x: Int, y: Int): String =
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/$z/$y/$x"
 
     suspend fun tile(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
         runCatching {

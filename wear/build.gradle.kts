@@ -14,8 +14,8 @@ android {
         applicationId = "com.mnavarrosqa.clima"
         minSdk = 30
         targetSdk = 36
-        versionCode = 2_000_098
-        versionName = "1.41.0"
+        versionCode = 2_000_099
+        versionName = "1.42.0"
     }
 
     signingConfigs {

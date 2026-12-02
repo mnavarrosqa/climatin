@@ -1278,7 +1278,8 @@ fun ForecastContent(
     // El mapa tiene su pestaña: acá la tarjeta va solo si hay lluvia cerca o en la región. La
     // vista previa se pide acá (y no dentro de la tarjeta) para no dejar un ítem vacío en la lista;
     // mientras no llega, no hay tarjeta. Se vuelve a mirar cada 15 minutos, lo que dura su caché.
-    val darkMap = LocalDarkTheme.current
+    // Siempre oscuro, como el mapa: los colores de la lluvia (amarillo y casi blanco) se pierden sobre el claro.
+    val darkMap = true
     val radarLatitude = snapshot?.latitude
     val radarLongitude = snapshot?.longitude
     val wantsRadar = ForecastCard.RADAR in cards

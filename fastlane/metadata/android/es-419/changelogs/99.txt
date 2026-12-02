@@ -1,0 +1,1 @@
+Mapa de lluvia renovado: mapa oscuro con los nombres de las ciudades encima, colores de lluvia de ligera a extrema con su leyenda, tu ubicación con la temperatura y una barra de tiempo flotante con el día y la hora.
