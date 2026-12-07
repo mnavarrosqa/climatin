@@ -500,15 +500,14 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
 
         val markerColor = MaterialTheme.colorScheme.primary
         val measurer = rememberTextMeasurer()
-        // Blanco con sombra: sobre el mapa oscuro y la lluvia clara se lee igual.
+        // Blanco sobre una pastilla oscura: se lee igual sobre el mapa y sobre la lluvia clara.
         val pinStyle = TextStyle(
             color = Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 4f),
         )
-        // Borde oscuro alrededor de cada nombre: sin él no se leía sobre la lluvia fuerte (amarilla y blanca).
-        val pinHalo = Color(0xE61B1D21)
+        // Fondo de cada nombre: sin él no se leía sobre la lluvia fuerte (amarilla y blanca).
+        val pinHalo = Color(0xD91B1D21)
         // Los nombres se miden una vez: el mapa se redibuja en cada cuadro mientras se reproduce.
         val pinLabels = remember(pins, pinStyle) { pins.map { measurer.measure(it.name, pinStyle) } }
         // Globo de "Mi ubicación": temperatura actual y el ícono del estado, medidos una vez.
@@ -717,7 +716,16 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
                 } else {
                     Offset(p.x + 10.dp.toPx(), p.y - label.size.height / 2f)
                 }
-                drawText(label, color = pinHalo, topLeft = at, drawStyle = Stroke(width = 3.dp.toPx(), join = StrokeJoin.Round))
+                // Una pastilla oscura detrás del nombre. El borde con trazo engordaba las letras hasta
+                // volverlas ilegibles en el teléfono, y además se mezclaba con los nombres del mapa.
+                val padX = 6.dp.toPx()
+                val padY = 2.dp.toPx()
+                drawRoundRect(
+                    pinHalo,
+                    topLeft = Offset(at.x - padX, at.y - padY),
+                    size = Size(label.size.width + padX * 2, label.size.height + padY * 2),
+                    cornerRadius = CornerRadius(label.size.height),
+                )
                 drawText(label, topLeft = at)
                 val temp = hereTemp
                 if (pin.here && temp != null) {
