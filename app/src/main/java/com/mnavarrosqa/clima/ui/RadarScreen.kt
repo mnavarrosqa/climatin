@@ -724,7 +724,7 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
                     pinHalo,
                     topLeft = Offset(at.x - padX, at.y - padY),
                     size = Size(label.size.width + padX * 2, label.size.height + padY * 2),
-                    cornerRadius = CornerRadius(label.size.height),
+                    cornerRadius = CornerRadius(label.size.height.toFloat()),
                 )
                 drawText(label, topLeft = at)
                 val temp = hereTemp
