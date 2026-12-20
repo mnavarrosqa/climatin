@@ -1097,14 +1097,16 @@ private fun WeatherPage(
     val snapshot by remember(placeId) { viewModel.snapshots(placeId) }
         .collectAsStateWithLifecycle(viewModel.cached(placeId))
     val current = snapshot
-    var selectedDay by remember { mutableStateOf<Day?>(null) }
+    var selectedDayDate by rememberSaveable { mutableStateOf<String?>(null) }
     if (current != null) {
-        selectedDay?.let { day -> DaySheet(current, day, onDismiss = { selectedDay = null }) }
+        current.days.firstOrNull { it.date == selectedDayDate }?.let { day ->
+            DaySheet(current, day, onDismiss = { selectedDayDate = null })
+        }
     }
     LaunchedEffect(openDay, current != null) {
         val date = openDay ?: return@LaunchedEffect
         val day = current?.days?.firstOrNull { it.date == date } ?: return@LaunchedEffect
-        selectedDay = day
+        selectedDayDate = day.date
         onDayOpened()
     }
 
@@ -1112,7 +1114,7 @@ private fun WeatherPage(
         snapshot = current,
         isCurrentLocation = placeId == CURRENT_PLACE_ID,
         error = error,
-        onDay = { selectedDay = it },
+        onDay = { selectedDayDate = it.date },
         onOpenRadar = onOpenRadar,
         shownAt = shownAt,
         banner = banner,
@@ -1185,6 +1187,10 @@ fun ForecastContent(
     val lastState = activeStates.getOrElse(2) { tripleRight }
     var visitedLayouts by rememberSaveable { mutableIntStateOf(0) }
     var previousLayout by rememberSaveable { mutableStateOf<String?>(null) }
+    // Guardamos la clave además del índice: una recreación de Activity por plegado pierde
+    // layoutInfo, aunque LazyListState haya guardado su índice y desplazamiento.
+    var savedAnchorKeys by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var savedAnchorOffsets by rememberSaveable { mutableStateOf(arrayListOf<Int>()) }
     var daysExpanded by rememberSaveable { mutableStateOf(false) }
     val scrolling by remember(layout) {
         derivedStateOf { activeStates.any { it.isScrollInProgress } }
@@ -1433,7 +1439,7 @@ fun ForecastContent(
             }
         }
     }
-    // Las tarjetas elegidas, en su orden, que van en una columna: [pick] dice si va y con qué parte.
+    // Las tarjetas elegidas, en su orden dentro del panel.
     fun LazyListScope.paneItems(pane: List<ForecastCard>) {
         pane.forEach { which -> card(which, 2 + cards.indexOf(which), DetailsPart.ALL) }
     }
@@ -1471,15 +1477,29 @@ fun ForecastContent(
         val previous = previousLayout?.let { name -> ForecastLayout.entries.firstOrNull { it.name == name } }
         val bit = 1 shl layout.ordinal
         if (previous != null && previous != layout && (visitedLayouts and bit) == 0) {
-            for (old in statesFor(previous)) {
-                if (old.firstVisibleItemIndex == 0 && old.firstVisibleItemScrollOffset == 0) continue
-                val first = old.layoutInfo.visibleItemsInfo.firstOrNull { it.index == old.firstVisibleItemIndex }
-                val destination = first?.key?.let { forecastAnchor(paneKeys, it) } ?: continue
-                activeStates[destination.pane].scrollToItem(destination.index, old.firstVisibleItemScrollOffset)
+            for ((index, old) in statesFor(previous).withIndex()) {
+                val live = old.layoutInfo.visibleItemsInfo.firstOrNull { it.index == old.firstVisibleItemIndex }
+                val key = if (live != null) {
+                    (live.key as? String)?.takeUnless { old.firstVisibleItemIndex == 0 && old.firstVisibleItemScrollOffset == 0 }
+                } else savedAnchorKeys.getOrNull(index)?.takeIf { it.isNotEmpty() }
+                val offset = if (live != null) old.firstVisibleItemScrollOffset else savedAnchorOffsets.getOrNull(index) ?: 0
+                val destination = key?.let { forecastAnchor(paneKeys, it) } ?: continue
+                activeStates[destination.pane].scrollToItem(destination.index, offset)
             }
         }
         visitedLayouts = visitedLayouts or bit
         previousLayout = layout.name
+        snapshotFlow {
+            activeStates.map { state ->
+                val first = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex }
+                val key = (first?.key as? String).orEmpty()
+                    .takeUnless { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0 }.orEmpty()
+                key to state.firstVisibleItemScrollOffset
+            }
+        }.collect { anchors ->
+            savedAnchorKeys = ArrayList(anchors.map { it.first })
+            savedAnchorOffsets = ArrayList(anchors.map { it.second })
+        }
     }
 
     CompositionLocalProvider(LocalSkyBrightness provides skyBrightness) {
