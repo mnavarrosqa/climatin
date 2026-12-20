@@ -397,8 +397,13 @@ private fun RailTabs(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val pad = RailPadding.roundToPx()
-        val item = RailItemHeight.roundToPx()
         val gap = RailItemGap.roundToPx()
+        // Dos renglones para letra grande, sin que el riel se salga de una pantalla apaisada.
+        val preferred = (RailItemHeight + ((fontScale - 1f).coerceIn(0f, 0.9f) * 34).dp).roundToPx()
+        val capacity = if (constraints.hasBoundedHeight)
+            ((constraints.maxHeight - pad * 2 - gap * (tabs.size - 1)) / tabs.size).coerceAtLeast(1)
+            else preferred
+        val item = minOf(preferred, capacity)
         val height = pad * 2 + item * tabs.size + gap * (tabs.size - 1)
         val itemPlaceables = measurables.drop(1).map { it.measure(Constraints.fixed(width, item)) }
         val inset = 6.dp.roundToPx()
@@ -451,9 +456,10 @@ private fun RailTab(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = tint,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
             )
         }
     }

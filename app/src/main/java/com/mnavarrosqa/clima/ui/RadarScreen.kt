@@ -1,15 +1,15 @@
 package com.mnavarrosqa.clima.ui
 
-import androidx.compose.animation.animateContentSize
+import android.animation.ValueAnimator
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -209,13 +209,13 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
     }
     // La hora que se estaba viendo (epoch), para volver a ella al regresar a la pestaña. En un
     // arreglo y no en un estado: se escribe en cada cuadro y nadie tiene que recomponerse por eso.
-    val savedTime = rememberSaveable { longArrayOf(-1L) }
+    val savedTime = rememberSaveable(latitude, longitude) { longArrayOf(-1L) }
     // Posición en la línea de tiempo, continua (2,4 es "entre las 2 y las 3"): la lluvia se funde de
     // una hora a la otra en vez de saltar.
     val position = remember { Animatable(startPosition(area?.frames.orEmpty(), savedTime[0], null)) }
     val frameIndex by remember { derivedStateOf { position.value.roundToInt() } }
     val scope = rememberCoroutineScope()
-    var playing by rememberSaveable { mutableStateOf(true) }
+    var playing by rememberSaveable { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -298,7 +298,7 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
     }
 
     // Reproducir: avanza parejo, una hora cada 0,9 s; al final espera un poco y vuelve al principio.
-    LaunchedEffect(playing, frames.size) {
+    LaunchedEffect(playing, frames) {
         if (!playing || frames.size < 2) return@LaunchedEffect
         val last = frames.lastIndex.toFloat()
         while (true) {
@@ -307,7 +307,14 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
                 position.snapTo(0f)
             }
             val target = (floor(position.value) + 1f).coerceAtMost(last)
-            position.animateTo(target, tween(((target - position.value) * 900).roundToInt().coerceAtLeast(16), easing = LinearEasing))
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                position.animateTo(target, tween(((target - position.value) * 900).roundToInt().coerceAtLeast(16), easing = LinearEasing))
+            } else {
+                // Con animaciones del sistema desactivadas, la reproducción explícita
+                // avanza por pasos y nunca ejecuta un bucle de cuadros instantáneos.
+                delay(900)
+                position.snapTo(target)
+            }
         }
     }
     val scrub: (Float) -> Unit = { value ->
@@ -322,6 +329,9 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
         val tilePx = 512f * scale
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
+        // El marcador de una consulta es una coordenada de pantalla; se elimina al
+        // cambiar la superficie para no señalar otro lugar por error.
+        LaunchedEffect(widthPx, heightPx) { probe = null }
         val worldSize = (1 shl zoom).toDouble()
         val halfW = widthPx / 2 / tilePx
         val halfH = heightPx / 2 / tilePx
@@ -391,16 +401,14 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
                 val requestZoom = zoom
                 runCatching { RainMap.load(x0, y0, x1, y1, requestZoom) }
                     .onSuccess { result ->
-                        val first = area == null
+                        val previous = area?.frames?.takeIf { it.isNotEmpty() }
+                            ?.let { timeAt(it, position.value) } ?: savedTime[0]
                         val fresh = RainArea(x0, y0, x1, y1, requestZoom, result, result.map(RainMap::overlay))
+                        // Conserva el instante, no un índice que puede representar otra hora
+                        // cuando cambie la ventana del pronóstico o el tamaño del dispositivo.
+                        position.snapTo(startPosition(result, previous, radarList?.frames?.lastOrNull()?.epochSeconds))
                         area = fresh
                         keptArea = System.currentTimeMillis() to fresh
-                        if (first) {
-                            // Arranca en la hora que se estaba viendo, o en la actual.
-                            position.snapTo(startPosition(result, savedTime[0], null))
-                        } else if (position.value > result.lastIndex) {
-                            position.snapTo(startPosition(result, -1L, null))
-                        }
                     }
                     .onFailure { failure ->
                         // Si se canceló porque se movió el mapa, no es un error: lo carga el efecto nuevo.
@@ -517,6 +525,12 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
         val hereTemp = remember(herePin, bubbleStyle) { herePin?.temperature?.let { measurer.measure(it.degrees(), bubbleStyle) } }
         // La punta del globo: un solo Path que se rehace en cada cuadro sin crear otro.
         val bubbleTip = remember { Path() }
+        val probeLayout = remember(probe?.second, pinStyle, widthPx) {
+            probe?.second?.let { label ->
+                measurer.measure(label, pinStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = (widthPx - with(density) { 40.dp.toPx() }).roundToInt().coerceAtLeast(1)))
+            }
+        }
 
         /** Lluvia en un punto de la pantalla ([w] x [h]), en la hora que se ve. Lee el estado actual. */
         fun rainAt(point: Offset, w: Float, h: Float): Float? {
@@ -525,15 +539,13 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
             val tile = 512f * scale
             val tx = (centerX + (point.x - w / 2) / tile) / f
             val ty = (centerY + (point.y - h / 2) / tile) / f
-            val col = ((tx - a.x0) / (a.x1 - a.x0) * RainMap.COLUMNS).toInt()
-            val row = ((ty - a.y0) / (a.y1 - a.y0) * RainMap.ROWS).toInt()
-            if (col !in 0 until RainMap.COLUMNS || row !in 0 until RainMap.ROWS) return null
-            return a.frames.getOrNull(frameIndex)?.values?.getOrNull(row * RainMap.COLUMNS + col)
+            val cell = radarCellIndex(tx, ty, a.x0, a.y0, a.x1, a.y1, RainMap.COLUMNS, RainMap.ROWS) ?: return null
+            return a.frames.getOrNull(frameIndex)?.values?.getOrNull(cell)
         }
 
         /** Lo que marca el radar en un punto de la pantalla, en la imagen que se ve; null si no se sabe. */
         fun radarAt(point: Offset, w: Float, h: Float): String? {
-            val index = radarPosition(radarFrames, timeAt(frames, position.value))?.roundToInt() ?: return null
+            val index = radarFrames.indexOfFirst { it.epochSeconds == shown.epochSeconds }.takeIf { it >= 0 } ?: return null
             val tile = 512f * scale
             val tx = (centerX + (point.x - w / 2) / tile) / radarFactor
             val ty = (centerY + (point.y - h / 2) / tile) / radarFactor
@@ -558,6 +570,7 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
             }
             // Se lee antes de mover el mapa.
             val text = if (shown.radar) radarAt(point, w, h) else rainAt(point, w, h)?.let { rainText(it) }
+            if (text != null) playing = false
             if (pin != null) {
                 centerX = Geo.tileX(pin.longitude, zoom)
                 centerY = Geo.tileY(pin.latitude, zoom)
@@ -764,6 +777,17 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
             probe?.let { (point, _) ->
                 drawCircle(Color.White, radius = 7.dp.toPx(), center = point)
                 drawCircle(Color(0xFF1E88E5), radius = 4.dp.toPx(), center = point)
+                probeLayout?.let { label ->
+                    val padding = 8.dp.toPx()
+                    val bw = label.size.width + padding * 2
+                    val bh = label.size.height + padding * 2
+                    val left = (point.x - bw / 2).coerceIn(0f, (size.width - bw).coerceAtLeast(0f))
+                    val top = (point.y - bh - 14.dp.toPx()).coerceAtLeast(0f)
+                    drawRoundRect(BubbleGlass, Offset(left, top), Size(bw, bh), CornerRadius(12.dp.toPx()))
+                    drawRoundRect(SkySurface.barBorder, Offset(left, top), Size(bw, bh), CornerRadius(12.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx()))
+                    drawText(label, topLeft = Offset(left + padding, top + padding))
+                }
             }
             // El punto que se está por agregar, con el color de la app.
             adding?.let { point ->
@@ -772,276 +796,64 @@ fun RadarScreen(latitude: Double, longitude: Double, onBack: () -> Unit, onAddPl
             }
         }
 
-        Column(
-            Modifier
-                .statusBarsPadding()
-                .padding(12.dp)
-                .fillMaxWidth(),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // El lugar del mapa, donde iba la flecha: el mapa es una pestaña, no hay a dónde volver.
-                // Vidrio oscuro como la barra de abajo.
-                Surface(
-                    color = SkySurface.bar,
-                    contentColor = SkySurface.content,
-                    shape = ClimaShapes.pill,
-                    border = BorderStroke(1.dp, SkySurface.barBorder),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 12.dp)
-                        .height(40.dp),
-                ) {
-                    Row(Modifier.padding(start = 10.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Place, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(placeName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                // Vuelve al lugar elegido, con el zoom del principio.
-                MapButton(onClick = {
-                    zoom = 7
-                    scale = 1f
-                    centerX = Geo.tileX(longitude, 7)
-                    centerY = Geo.tileY(latitude, 7)
-                    probe = null
-                }) {
-                    Icon(Icons.Rounded.LocationOn, contentDescription = tr("Volver al lugar", "Back to the place"))
-                }
-            }
-            // La escala de colores siempre a la vista, chica, debajo del lugar.
-            Spacer(Modifier.height(8.dp))
-            RainLegend()
+        // La UI no necesita conocer las teselas. El motor conserva el instante, zoom
+        // y centro, y le entrega a los controles qué fuente se está dibujando.
+        val source = radarSourceFor(shown.epochSeconds, shown.radar, System.currentTimeMillis() / 1000)
+        val centerPoint = Offset(widthPx / 2f, heightPx / 2f)
+        val centerText = when (source) {
+            RadarSource.OBSERVED -> radarAt(centerPoint, widthPx, heightPx)
+            RadarSource.ESTIMATE, RadarSource.FORECAST -> rainAt(centerPoint, widthPx, heightPx)?.let(::rainText)
+            RadarSource.LOADING -> null
         }
-
-        // Arriba, debajo de los botones: abajo lo taparía el panel de la línea de tiempo.
-        SnackbarHost(
-            snackbar,
-            Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 64.dp),
+        val centerCell = area?.let { a ->
+            val f = 2.0.pow(zoom - a.zoom)
+            radarCellIndex(centerX / f, centerY / f, a.x0, a.y0, a.x1, a.y1, RainMap.COLUMNS, RainMap.ROWS)
+        }
+        val centerRain = remember(area, centerCell) {
+            val cell = centerCell
+            if (cell == null) emptyList() else area?.frames?.mapNotNull { it.values.getOrNull(cell) }
+                ?.takeIf { it.size == frames.size }.orEmpty()
+        }
+        val known = shown.epochSeconds >= 0
+        val radarSpan = if (radarFrames.isEmpty()) null else
+            positionAt(frames, radarFrames.first().epochSeconds)..positionAt(frames, radarFrames.last().epochSeconds)
+        val display = RadarDisplay(
+            source = source,
+            time = if (known) timeOf(shown.epochSeconds, zone) else null,
+            relative = if (known) relativeLabel(shown.epochSeconds, minutes = shown.radar) else null,
+            day = if (known) dayLabel(shown.epochSeconds, zone) else null,
+            center = centerText,
+            probe = probe?.second,
+            error = error,
+            loading = loading || radarLoading || (frames.isEmpty() && error == null),
+            modelTimelineKnown = centerRain.isNotEmpty() && centerRain.size == frames.size,
         )
-
-        // Acercar y alejar flotando al costado, como en los mapas.
-        Column(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        RadarChrome(
+            placeName = placeName, display = display, playing = playing, hasTimeline = frames.size > 1,
+            atNow = atNow, showInfo = showInfo, canZoomIn = zoom < RainMap.MAX_ZOOM, canZoomOut = zoom > RainMap.MIN_ZOOM,
+            onCenter = {
+                zoom = 7; scale = 1f; centerX = Geo.tileX(longitude, 7); centerY = Geo.tileY(latitude, 7); probe = null
+            },
+            onZoomIn = {
+                if (zoom < RainMap.MAX_ZOOM) { zoom++; centerX *= 2; centerY *= 2; probe = null }
+            },
+            onZoomOut = {
+                if (zoom > RainMap.MIN_ZOOM) { zoom--; centerX /= 2; centerY /= 2; probe = null }
+            },
+            onPlay = { playing = !playing; probe = null },
+            onNow = { scrub(nowPosition) },
+            onRetry = { attempt++ }, onInfo = { showInfo = !showInfo },
+            canAddPlace = onAddPlace != null,
         ) {
-            MapButton(onClick = {
-                if (zoom < RainMap.MAX_ZOOM) {
-                    zoom++; centerX *= 2; centerY *= 2
-                }
-            }) {
-                Icon(Icons.Rounded.Add, contentDescription = tr("Acercar", "Zoom in"))
-            }
-            MapButton(onClick = {
-                if (zoom > RainMap.MIN_ZOOM) {
-                    zoom--; centerX /= 2; centerY /= 2
-                }
-            }) {
-                MinusGlyph(tr("Alejar", "Zoom out"))
-            }
+            if (frames.size > 1) RainTimeline(
+                frames = frames, rain = centerRain, position = { position.value },
+                current = frameIndex, stateText = listOfNotNull(display.time, display.day, display.relative,
+                    source.label).joinToString(", "),
+                radarSpan = radarSpan, nowPosition = nowPosition, zone = zone, onScrub = scrub,
+            )
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp))
 
-        // Control flotante de vidrio arriba de la barra de abajo: en pantalla ancha, al principio y
-        // con ancho fijo; en el teléfono, de lado a lado con margen. El mapa se ve alrededor.
-        val wide = maxWidth >= 720.dp
-        val barSpace = LocalBottomBarSpace.current
-        val cardModifier = if (wide) {
-            Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + barSpace)
-                .width(420.dp)
-        } else {
-            // barSpace ya trae el margen de 12 dp sobre la barra; sin barra, el mismo margen al borde.
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, bottom = maxOf(barSpace, 12.dp))
-        }
-        // El mismo vidrio que el pronóstico, pero casi opaco: por detrás pasan los nombres del mapa
-        // y los colores del radar, y acá hay letra chica.
-        Surface(
-            color = MapSheetGlass,
-            contentColor = SkySurface.content,
-            shape = ClimaShapes.card,
-            border = BorderStroke(1.dp, SkySurface.border),
-            modifier = cardModifier,
-        ) {
-            // Lo de adentro pide sus colores al vidrio (surfaceInk), no al tema.
-            OnSkyGlass {
-                val ink = surfaceInk()
-                Column(Modifier.animateContentSize()) {
-                    // Línea fina mientras se baja algo (modelo o radar); el lugar queda reservado
-                    // para que el control no salte.
-                    Box(Modifier.fillMaxWidth().height(3.dp)) {
-                        if (loading || radarLoading || (frames.isEmpty() && error == null)) {
-                            LinearProgressIndicator(
-                                color = ink.accent,
-                                trackColor = ink.track,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 28.dp)
-                                    .height(2.dp)
-                                    .semantics { contentDescription = tr("Cargando", "Loading") },
-                            )
-                        }
-                    }
-                    val known = shown.epochSeconds >= 0
-                    // Qué se está viendo: lo que midió el radar, o lo que calcula el modelo (pasado o futuro).
-                    val kind = when {
-                        !known -> tr("Mapa de lluvia", "Rain map")
-                        shown.radar -> tr("Radar", "Radar")
-                        shown.epochSeconds > System.currentTimeMillis() / 1000 -> tr("Pronóstico", "Forecast")
-                        else -> tr("Estimación del modelo", "Model estimate")
-                    }
-                    // "miércoles 2 de diciembre · 14:20" y aparte "hace 20 min".
-                    val day = if (known) dayLabel(shown.epochSeconds, zone) + " · " + timeOf(shown.epochSeconds, zone) else null
-                    val relative = if (known) relativeLabel(shown.epochSeconds, minutes = shown.radar) else null
-                    // Los botones de texto con el celeste del vidrio: el primario del tema claro no se lee acá.
-                    val glassButton = ButtonDefaults.textButtonColors(contentColor = ink.accent)
-                    Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 5.dp, bottom = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (frames.size > 1) {
-                                // Reproducir en blanco lleno: es lo primero que se busca en el control.
-                                FilledTonalIconButton(
-                                    onClick = { playing = !playing },
-                                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = ink.content, contentColor = SkySurface.Tint),
-                                    modifier = Modifier.size(44.dp),
-                                ) {
-                                    if (playing) {
-                                        PauseGlyph(tr("Pausar", "Pause"))
-                                    } else {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = tr("Reproducir", "Play"))
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                            } else {
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        kind,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                    if (relative != null) {
-                                        Text(
-                                            " · $relative",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = ink.accent,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                                if (day != null) {
-                                    // Hasta dos renglones: con "Ahora" y la info al lado, en un teléfono angosto no entra en uno.
-                                    Text(day, style = MaterialTheme.typography.bodySmall, color = ink.variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                // Abajo, lo tocado o el error.
-                                val status = error ?: probe?.second?.let { tr("Acá: ", "Here: ") + it }
-                                    ?: if (frames.isEmpty()) tr("Cargando…", "Loading…") else null
-                                if (status != null) {
-                                    Text(status, style = MaterialTheme.typography.bodySmall, color = ink.content)
-                                }
-                            }
-                            if (error != null) {
-                                TextButton(onClick = { attempt++ }, colors = glassButton) { Text(tr("Reintentar", "Retry")) }
-                            }
-                            // "Ahora" solo si la línea de tiempo no está ya ahí.
-                            if (frames.size > 1 && !atNow) {
-                                TextButton(onClick = { scrub(nowPosition) }, colors = glassButton) { Text(tr("Ahora", "Now")) }
-                            }
-                            // La ayuda y las fuentes, a pedido: el control tapa menos mapa.
-                            IconButton(onClick = { showInfo = !showInfo }) {
-                                Icon(
-                                    Icons.Rounded.Info,
-                                    contentDescription = if (showInfo) {
-                                        tr("Ocultar la ayuda y las fuentes", "Hide help and sources")
-                                    } else {
-                                        tr("Ver la ayuda y las fuentes", "Show help and sources")
-                                    },
-                                    tint = if (showInfo) ink.accent else ink.variant,
-                                )
-                            }
-                        }
-                        if (frames.size > 1) {
-                            Spacer(Modifier.height(8.dp))
-                            // Lluvia en el centro del mapa, hora por hora: se ve de un vistazo cuándo llueve.
-                            val centerRain = remember(area, zoom, (centerX * 4).roundToInt(), (centerY * 4).roundToInt()) {
-                                area?.let { a ->
-                                    val f = 2.0.pow(zoom - a.zoom)
-                                    val col = ((centerX / f - a.x0) / (a.x1 - a.x0) * RainMap.COLUMNS).toInt().coerceIn(0, RainMap.COLUMNS - 1)
-                                    val row = ((centerY / f - a.y0) / (a.y1 - a.y0) * RainMap.ROWS).toInt().coerceIn(0, RainMap.ROWS - 1)
-                                    a.frames.map { it.values.getOrElse(row * RainMap.COLUMNS + col) { 0f } }
-                                }.orEmpty()
-                            }
-                            // El tramo de la línea de tiempo que cubre el radar, si se está usando.
-                            val radarSpan = if (radarFrames.isEmpty()) {
-                                null
-                            } else {
-                                positionAt(frames, radarFrames.first().epochSeconds)..positionAt(frames, radarFrames.last().epochSeconds)
-                            }
-                            RainTimeline(
-                                frames = frames,
-                                rain = centerRain,
-                                position = { position.value },
-                                current = frameIndex,
-                                stateText = listOfNotNull(kind, day, relative).joinToString(", "),
-                                radarSpan = radarSpan,
-                                zone = zone,
-                                onScrub = scrub,
-                                modifier = Modifier.padding(start = 4.dp, end = 12.dp),
-                            )
-                        }
-                        if (showInfo) {
-                            Column(Modifier.padding(start = 4.dp, end = 12.dp)) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    if (onAddPlace != null) {
-                                        tr("Tocá el mapa para ver si llueve en un punto; mantené apretado para agregar una ciudad.", "Tap the map to see if it rains at a point; long-press to add a city.")
-                                    } else {
-                                        tr("Tocá el mapa para ver si llueve en un punto.", "Tap the map to see if it rains at a point.")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ink.variant,
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    tr(
-                                        "Hasta ahora se ve lo que midió el radar en las últimas 2 horas. De ahí en adelante, y donde el radar no muestra nada, se ve lo que calcula el modelo del pronóstico. La leyenda de arriba es la escala del pronóstico; el radar usa la suya.",
-                                        "Up to now you see what the radar measured over the last 2 hours. From there on, and where the radar shows nothing, you see what the forecast model calculates. The legend above is the forecast scale; the radar uses its own.",
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ink.variant,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    tr(
-                                        "Radar: RainViewer · Pronóstico: Open-Meteo · Mapa: Esri, HERE, Garmin, © OpenStreetMap",
-                                        "Radar: RainViewer · Forecast: Open-Meteo · Map: Esri, HERE, Garmin, © OpenStreetMap",
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ink.variant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1107,36 +919,15 @@ private fun radarPosition(images: List<RadarImage>, time: Long): Float? {
     return (next - 1) + (time - a).toFloat() / (b - a).coerceAtLeast(1L).toFloat()
 }
 
-/**
- * La hoja de la línea de tiempo: el tono del vidrio del cielo, casi opaco. Con la opacidad de las
- * tarjetas del pronóstico las etiquetas chicas se mezclaban con los nombres del mapa claro.
- */
-private val MapSheetGlass = SkySurface.Tint.copy(alpha = 0.86f)
-
 /** Fondo mientras llegan las teselas: el gris del mapa oscuro de Esri, para que no destelle. */
 private val MapBackground = Color(0xFF1B1D21)
 
 /** El globo de "Mi ubicación": el mismo vidrio, algo más opaco porque va directo sobre la lluvia. */
 private val BubbleGlass = SkySurface.Tint.copy(alpha = 0.9f)
 
-/** Botón redondo flotando sobre el mapa (volver al lugar, acercar, alejar), del vidrio de la barra. */
-@Composable
-private fun MapButton(onClick: () -> Unit, content: @Composable () -> Unit) {
-    // Surface con onClick ya se anuncia como botón y reserva 48 dp de toque alrededor de los 40 que se ven.
-    Surface(
-        onClick = onClick,
-        color = SkySurface.bar,
-        contentColor = SkySurface.content,
-        shape = ClimaShapes.pill,
-        border = BorderStroke(1.dp, SkySurface.barBorder),
-    ) {
-        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { content() }
-    }
-}
-
 /** El "−" de alejar, dibujado: el juego de íconos del proyecto no trae uno. */
 @Composable
-private fun MinusGlyph(description: String) {
+internal fun MinusGlyph(description: String) {
     val color = LocalContentColor.current
     Canvas(Modifier.size(24.dp).semantics { contentDescription = description }) {
         val y = size.height / 2
@@ -1146,7 +937,7 @@ private fun MinusGlyph(description: String) {
 
 /** Las dos barras de pausa, dibujadas, del mismo tamaño que el ícono de reproducir. */
 @Composable
-private fun PauseGlyph(description: String) {
+internal fun PauseGlyph(description: String) {
     val color = LocalContentColor.current
     Canvas(Modifier.size(24.dp).semantics { contentDescription = description }) {
         val bar = Size(size.width / 6f, size.height * 0.5f)
@@ -1164,26 +955,30 @@ private fun PauseGlyph(description: String) {
  * está usando el radar, su tramo ([radarSpan], en posiciones) va teñido de celeste en la pista.
  */
 @Composable
-private fun RainTimeline(
+internal fun RainTimeline(
     frames: List<RainFrame>,
     rain: List<Float>,
     position: () -> Float,
     current: Int,
     stateText: String,
     radarSpan: ClosedFloatingPointRange<Float>?,
+    nowPosition: Float,
     zone: ZoneId,
     onScrub: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Los colores de donde esté dibujada (acá, el vidrio del control).
     val ink = surfaceInk()
-    val nowIndex = frames.indexOfLast { it.epochSeconds <= System.currentTimeMillis() / 1000 }
+    if (frames.size < 2) return
     val last = frames.lastIndex.toFloat()
+    val safeNow = nowPosition.coerceIn(0f, last)
+    val nowIndex = safeNow.roundToInt()
+    val latestScrub by rememberUpdatedState(onScrub)
     Column(modifier) {
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(54.dp)
                 // Para TalkBack es un control deslizante: una hora por paso.
                 .semantics {
                     contentDescription = tr("Línea de tiempo de la lluvia", "Rain timeline")
@@ -1199,12 +994,12 @@ private fun RainTimeline(
                     })
                 }
                 .pointerInput(frames.size) {
-                    detectTapGestures { onScrub(it.x / size.width * frames.size - 0.5f) }
+                    detectTapGestures { latestScrub((it.x / size.width * frames.size - 0.5f).coerceIn(0f, last)) }
                 }
                 .pointerInput(frames.size) {
                     detectHorizontalDragGestures { change, _ ->
                         change.consume()
-                        onScrub((change.position.x / size.width * frames.size - 0.5f).coerceIn(0f, last))
+                        latestScrub((change.position.x / size.width * frames.size - 0.5f).coerceIn(0f, last))
                     }
                 },
         ) {
@@ -1215,7 +1010,7 @@ private fun RainTimeline(
             val barWidth = slot * 0.5f
             val maxBar = barsBottom
             frames.indices.forEach { i ->
-                val mm = rain.getOrElse(i) { 0f }
+                val mm = rain.getOrNull(i) ?: return@forEach
                 val h = if (mm < 0.1f) 2.dp.toPx() else (maxBar * (mm / 6f).coerceIn(0.18f, 1f))
                 val color = if (mm < 0.1f) ink.track else rainColorOf(mm)
                 // Las horas que ya pasaron, más tenues.
@@ -1241,46 +1036,42 @@ private fun RainTimeline(
                 )
             }
             // Cursor: se lee la posición al dibujar, así moverse no recompone nada.
-            val x = slot * position() + slot / 2
-            // Lo recorrido, del color del texto: el celeste se confundía con el tramo del radar.
-            drawLine(ink.content, Offset(start, trackY), Offset(x, trackY), strokeWidth = stroke, cap = StrokeCap.Round)
-            // Marcas en las horas con nombre (cada 3 y la actual), como en una regla.
-            frames.indices.forEach { i ->
-                if (i == nowIndex || i % 3 == 0) {
-                    val tx = slot * i + slot / 2
-                    val tickColor = if (i == nowIndex) ink.accent else ink.variant.copy(alpha = 0.6f)
-                    drawLine(
-                        tickColor,
-                        Offset(tx, trackY - 9.dp.toPx()),
-                        Offset(tx, trackY - (if (i == nowIndex) 4 else 6).dp.toPx()),
-                        strokeWidth = (if (i == nowIndex) 2 else 1).dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
+            val x = slot * position().coerceIn(0f, last) + slot / 2
+            // Dejamos visible el tramo observado; la marca de Ahora usa exactamente
+            // la posición a la que lleva el botón, incluso entre dos horas del modelo.
+            val nowX = slot * safeNow + slot / 2
+            drawLine(ink.accent, Offset(nowX, trackY - 8.dp.toPx()), Offset(nowX, trackY + 4.dp.toPx()),
+                strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
             // Una línea fina sube del cursor por las barras: se ve qué hora está tocando.
             drawLine(ink.content.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, trackY), strokeWidth = 1.dp.toPx())
             drawCircle(ink.content, radius = 8.dp.toPx(), center = Offset(x, trackY))
             drawCircle(ink.knockout, radius = 3.dp.toPx(), center = Offset(x, trackY))
         }
-        // Horas cada 3 y "Ahora" en su lugar.
-        Row(Modifier.fillMaxWidth()) {
-            frames.indices.forEach { i ->
-                val label = when {
-                    i == nowIndex -> tr("Ahora", "Now")
-                    i % 3 == 0 && abs(i - nowIndex) > 1 -> timeOf(frames[i].epochSeconds, zone)
-                    else -> ""
-                }
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (i == nowIndex) ink.accent else ink.variant,
-                    fontWeight = if (i == nowIndex) FontWeight.SemiBold else null,
-                    maxLines = 1,
-                    softWrap = false,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f).wrapContentWidth(unbounded = true),
-                )
+        // Solo tres etiquetas, medidas y ajustadas al ancho real; se omite un extremo
+        // si con letra grande se superpone con Ahora. Nunca se recorta la etiqueta central.
+        Layout(
+            content = {
+                Text(timeOf(frames.first().epochSeconds, zone), style = MaterialTheme.typography.labelSmall,
+                    color = ink.variant, maxLines = 1)
+                Text(tr("Ahora", "Now"), style = MaterialTheme.typography.labelSmall,
+                    color = ink.accent, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(timeOf(frames.last().epochSeconds, zone), style = MaterialTheme.typography.labelSmall,
+                    color = ink.variant, maxLines = 1)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth
+            val loose = Constraints(maxWidth = width)
+            val labels = measurables.map { it.measure(loose) }
+            val slot = width.toFloat() / frames.size
+            val center = slot * safeNow + slot / 2f
+            val middle = (center - labels[1].width / 2f).roundToInt().coerceIn(0, (width - labels[1].width).coerceAtLeast(0))
+            val end = width - labels[2].width
+            val gap = 4.dp.roundToPx()
+            layout(width, labels.maxOf { it.height }) {
+                labels[1].place(middle, 0)
+                if (labels[0].width + gap <= middle) labels[0].place(0, 0)
+                if (middle + labels[1].width + gap <= end) labels[2].place(end, 0)
             }
         }
     }
@@ -1288,65 +1079,6 @@ private fun RainTimeline(
 
 /** Mismo color que la lluvia del mapa, opaco, para las barras de la línea de tiempo y la leyenda. */
 private fun rainColorOf(mm: Float): Color = Color(RainMap.rainColor(mm) or 0xFF000000.toInt())
-
-/**
- * Leyenda de vidrio arriba a la izquierda: la escala de [RainMap.rainColor] en una barra vertical,
- * de extrema (arriba) a ligera (abajo), con las cuatro marcas parejas.
- */
-@Composable
-private fun RainLegend(modifier: Modifier = Modifier) {
-    val brush = remember { Brush.verticalGradient(*legendStops()) }
-    val labels = listOf(
-        tr("Extrema", "Extreme"),
-        tr("Fuerte", "Heavy"),
-        tr("Moderada", "Moderate"),
-        tr("Ligera", "Light"),
-    )
-    Surface(
-        color = MapSheetGlass,
-        contentColor = SkySurface.content,
-        shape = ClimaShapes.inner,
-        border = BorderStroke(1.dp, SkySurface.border),
-        // TalkBack la lee de una vez: "Lluvia, Extrema, Fuerte, Moderada, Ligera".
-        modifier = modifier.semantics(mergeDescendants = true) {},
-    ) {
-        Column(Modifier.padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)) {
-            Text(tr("Lluvia", "Rain"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.height(84.dp)) {
-                // La barra empieza y termina a la altura del medio de la primera y la última etiqueta.
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .padding(vertical = 8.dp)
-                        .width(8.dp)
-                        .clip(ClimaShapes.pill)
-                        .background(brush),
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                    labels.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = SkySurface.contentVariant, maxLines = 1) }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Colores de la barra de la leyenda, de arriba a abajo. Cada etiqueta queda en una lluvia típica
- * de su tramo (25, 8, 3 y 0,4 mm por hora) y entre dos se interpola, como en el mapa.
- */
-private fun legendStops(): Array<Pair<Float, Color>> {
-    val anchors = floatArrayOf(25f, 8f, 3f, 0.4f)
-    val steps = 6
-    val segments = anchors.size - 1
-    return Array(segments * steps + 1) { k ->
-        val segment = (k / steps).coerceAtMost(segments - 1)
-        val t = (k - segment * steps) / steps.toFloat()
-        val mm = anchors[segment] + (anchors[segment + 1] - anchors[segment]) * t
-        k / (segments * steps).toFloat() to rainColorOf(mm)
-    }
-}
 
 /** "Lluvia moderada · 2,1 mm" para el punto tocado. */
 private fun rainText(mm: Float): String {
