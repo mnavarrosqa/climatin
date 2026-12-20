@@ -436,170 +436,175 @@ fun WeatherRoute(
     // La foto de fondo del pronóstico, si hay: con riel se dibuja acá, a pantalla completa, para
     // que siga detrás del riel (si no, la franja del riel mostraba el cielo celeste al lado de la foto).
     var railPhoto by remember { mutableStateOf<RailPhoto?>(null) }
+    val navBackdrop = rememberNavBackdrop(showBar)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Pantalla ancha: la barra va de costado y no le saca alto al contenido.
-        val rail = maxWidth >= NavRailMinWidth
+        // En una ventana excepcionalmente baja, la píldora evita que el riel quede recortado.
+        val rail = maxWidth >= NavRailMinWidth && maxHeight >= 320.dp
         val railSpace by animateDpAsState(if (rail && showBar) NavRailSpace else 0.dp, Motion.gentle(), label = "riel")
         val photoBehindRail = railPhoto?.takeIf { rail && showBar && screen == "clima" }
-        if (photoBehindRail != null) {
-            PhotoBackdrop(photoBehindRail.shown.bitmap, Modifier.fillMaxSize()) {
-                if (photoBehindRail.kind in PhotoParticles) {
-                    AnimatedSky(photoBehindRail.kind, photoBehindRail.isDay, Modifier.fillMaxSize(), calm = photoBehindRail.calm, particlesOnly = true)
+        // Solo el fondo y la pantalla entran en la capa que reutiliza el vidrio, nunca la barra.
+        Box(Modifier.fillMaxSize().then(navBackdrop?.captureModifier() ?: Modifier)) {
+            if (photoBehindRail != null) {
+                PhotoBackdrop(photoBehindRail.shown.bitmap, Modifier.fillMaxSize()) {
+                    if (photoBehindRail.kind in PhotoParticles) {
+                        AnimatedSky(photoBehindRail.kind, photoBehindRail.isDay, Modifier.fillMaxSize(), calm = photoBehindRail.calm, particlesOnly = true)
+                    }
                 }
-            }
-            // El mismo velo que pone el pronóstico sobre su parte, solo en la franja del riel: el
-            // pronóstico ya pone el suyo y dos juntos lo oscurecían de más.
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .background(SkySurface.veil(SkySurface.PHOTO_BRIGHTNESS))
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
-                    .width(railSpace),
-            )
-        } else if (rail && showBar) {
-            // Detrás del riel sigue lo que hay al lado: el cielo (con su mismo velo) o el fondo del tema.
-            if (overSky) {
-                val onForecast = screen == "clima"
-                val kind = (if (onForecast) tabSnapshot?.current?.code?.let(WeatherCodes::kind) else null) ?: WeatherKind.PARTLY
-                val isDay = (if (onForecast) tabSnapshot?.current?.isDay else null) ?: true
-                // Los mismos colores (con amanecer y atardecer) y el mismo velo que la página del
-                // pronóstico: si no, la franja del riel se veía de otro tono.
-                val sky = SkyTime.colors(kind, isDay, if (onForecast) tabSnapshot else null)
+                // El mismo velo que pone el pronóstico sobre su parte, solo en la franja del riel: el
+                // pronóstico ya pone el suyo y dos juntos lo oscurecían de más.
                 Box(
                     Modifier
-                        .fillMaxSize()
-                        .background(Brush.verticalGradient(sky))
-                        .background(
-                            if (onForecast) {
-                                SkySurface.veil(SkySurface.brightness(sky))
-                            } else {
-                                Brush.verticalGradient(listOf(PermissionScrim, PermissionScrim))
-                            },
-                        ),
+                        .fillMaxHeight()
+                        .background(SkySurface.veil(SkySurface.PHOTO_BRIGHTNESS))
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                        .width(railSpace),
                 )
-            } else {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            } else if (rail && showBar) {
+                // Detrás del riel sigue lo que hay al lado: el cielo (con su mismo velo) o el fondo del tema.
+                if (overSky) {
+                    val onForecast = screen == "clima"
+                    val kind = (if (onForecast) tabSnapshot?.current?.code?.let(WeatherCodes::kind) else null) ?: WeatherKind.PARTLY
+                    val isDay = (if (onForecast) tabSnapshot?.current?.isDay else null) ?: true
+                    // Los mismos colores (con amanecer y atardecer) y el mismo velo que la página del
+                    // pronóstico: si no, la franja del riel se veía de otro tono.
+                    val sky = SkyTime.colors(kind, isDay, if (onForecast) tabSnapshot else null)
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(sky))
+                            .background(
+                                if (onForecast) {
+                                    SkySurface.veil(SkySurface.brightness(sky))
+                                } else {
+                                    Brush.verticalGradient(listOf(PermissionScrim, PermissionScrim))
+                                },
+                            ),
+                    )
+                } else {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+                }
             }
-        }
-        CompositionLocalProvider(
-            LocalBottomBarSpace provides if (showBar && !rail) BottomBarSpace else 0.dp,
-            LocalNavRailSpace provides if (showBar && rail) NavRailSpace else 0.dp,
-        ) {
-            AnimatedContent(
-                targetState = screen,
-                modifier = Modifier
-                    // El riel va por dentro del recorte y de la barra del sistema apaisada; el
-                    // contenido arranca después, así ninguna pantalla tiene que saber del riel.
-                    .then(
-                        if (rail && showBar) {
-                            Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
-                        } else {
-                            Modifier
+            CompositionLocalProvider(
+                LocalBottomBarSpace provides if (showBar && !rail) BottomBarSpace else 0.dp,
+                LocalNavRailSpace provides if (showBar && rail) NavRailSpace else 0.dp,
+            ) {
+                AnimatedContent(
+                    targetState = screen,
+                    modifier = Modifier
+                        // El riel va por dentro del recorte y de la barra del sistema apaisada; el
+                        // contenido arranca después, así ninguna pantalla tiene que saber del riel.
+                        .then(
+                            if (rail && showBar) {
+                                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(start = railSpace)
+                        .graphicsLayer {
+                            // Se lee al dibujar: el gesto no recompone las pantallas.
+                            val shownBack = backShown.value
+                            val scale = 1f - 0.1f * shownBack
+                            scaleX = scale
+                            scaleY = scale
+                            // Desde el borde izquierdo se corre a la derecha y al revés, como si la empujara el dedo.
+                            val direction = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            translationX = direction * shownBack * size.width * 0.05f
+                            shape = RoundedCornerShape((32 * shownBack).dp)
+                            clip = shownBack > 0f
                         },
-                    )
-                    .padding(start = railSpace)
-                    .graphicsLayer {
-                        // Se lee al dibujar: el gesto no recompone las pantallas.
-                        val shownBack = backShown.value
-                        val scale = 1f - 0.1f * shownBack
-                        scaleX = scale
-                        scaleY = scale
-                        // Desde el borde izquierdo se corre a la derecha y al revés, como si la empujara el dedo.
-                        val direction = if (backEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                        translationX = direction * shownBack * size.width * 0.05f
-                        shape = RoundedCornerShape((32 * shownBack).dp)
-                        clip = shownBack > 0f
+                    transitionSpec = {
+                        // Entre pestañas, un fundido corto; lo que se abre encima entra agrandándose.
+                        if (initialState in DrillIns || targetState in DrillIns) Motion.drillIn() else Motion.tabSwitch()
                     },
-                transitionSpec = {
-                    // Entre pestañas, un fundido corto; lo que se abre encima entra agrandándose.
-                    if (initialState in DrillIns || targetState in DrillIns) Motion.drillIn() else Motion.tabSwitch()
-                },
-                label = "pantalla",
-            ) { target ->
-                when (target) {
-                    "bienvenida" -> WelcomeScreen(
-                        viewModel = viewModel,
-                        onAllowLocation = { LocationAsk.request(context, launcher) },
-                        onFinish = {
-                            Welcome.markSeen(context)
-                            showWelcome = false
-                            // Si salteó la ubicación y no tiene ciudades, pedirla otra vez enseguida era
-                            // insistir: se abre la búsqueda de ciudades.
-                            if (!hasPermission && places.isEmpty() && currentSnapshot == null) openCitySearch()
-                        },
-                        onPickCity = {
-                            Welcome.markSeen(context)
-                            showWelcome = false
-                            openCitySearch()
-                        },
-                    )
-                    "radar" -> shownRadar?.let {
-                        tabStates.SaveableStateProvider("mapa:${it[0]},${it[1]}") {
-                            RadarScreen(it[0], it[1], onBack = { radarAt = null }, onAddPlace = viewModel::addPlace)
+                    label = "pantalla",
+                ) { target ->
+                    when (target) {
+                        "bienvenida" -> WelcomeScreen(
+                            viewModel = viewModel,
+                            onAllowLocation = { LocationAsk.request(context, launcher) },
+                            onFinish = {
+                                Welcome.markSeen(context)
+                                showWelcome = false
+                                // Si salteó la ubicación y no tiene ciudades, pedirla otra vez enseguida era
+                                // insistir: se abre la búsqueda de ciudades.
+                                if (!hasPermission && places.isEmpty() && currentSnapshot == null) openCitySearch()
+                            },
+                            onPickCity = {
+                                Welcome.markSeen(context)
+                                showWelcome = false
+                                openCitySearch()
+                            },
+                        )
+                        "radar" -> shownRadar?.let {
+                            tabStates.SaveableStateProvider("mapa:${it[0]},${it[1]}") {
+                                RadarScreen(it[0], it[1], onBack = { radarAt = null }, onAddPlace = viewModel::addPlace)
+                            }
                         }
-                    }
-                    "comparar" -> CompareScreen(
-                        viewModel = viewModel,
-                        initialIds = compareIds.orEmpty().split('|').filter { it.isNotEmpty() },
-                        onBack = { compareIds = null },
-                    )
-                    "ciudades" -> tabStates.SaveableStateProvider("ciudades") {
-                        CitiesScreen(
+                        "comparar" -> CompareScreen(
                             viewModel = viewModel,
-                            onOpenPlace = { id ->
-                                cityTarget = DeepLinkTarget(id, null)
-                                showCities = false
-                            },
-                            onLocationPermission = { granted ->
-                                hasPermission = granted
-                                if (granted) viewModel.refresh()
-                            },
-                            // Hace falta una segunda ciudad (o "Mi ubicación" y una guardada).
-                            canCompare = pages.size > 1,
-                            // Arranca con la ciudad que se mira en el pronóstico y las que le siguen.
-                            onCompare = {
-                                compareIds = (listOf(tabId) + pages.filter { it != tabId }).take(5).joinToString("|")
-                            },
-                            focusSearch = focusCitySearch,
-                            onSearchFocused = { focusCitySearch = false },
+                            initialIds = compareIds.orEmpty().split('|').filter { it.isNotEmpty() },
+                            onBack = { compareIds = null },
                         )
-                    }
-                    "ajustes" -> tabStates.SaveableStateProvider("ajustes") {
-                        SettingsScreen(
-                            viewModel = viewModel,
-                            onBack = { showSettings = false },
-                            onShowWelcome = { showWelcome = true },
-                            onLocationPermission = { granted ->
-                                hasPermission = granted
-                                if (granted) viewModel.refresh()
-                            },
-                        )
-                    }
-                    "permiso" -> PermissionScreen(
-                        onAllow = { LocationAsk.request(context, launcher) },
-                        onPickCity = openCitySearch,
-                    )
-                    else -> tabStates.SaveableStateProvider("clima") {
-                        if (forecastShownAt[0] == 0L) forecastShownAt[0] = SystemClock.uptimeMillis()
-                        // Al cambiar las unidades se rearma el pronóstico para que todos los textos se reformateen.
-                        key(units) {
-                            WeatherPager(
-                                pages,
-                                pagerState,
-                                viewModel,
-                                onOpenCities = { showCities = true },
-                                onOpenRadar = { lat, lon -> radarAt = "$lat,$lon" },
-                                shownAt = forecastShownAt[0],
-                                onBarHiddenChange = { forecastHidesBar.value = it },
-                                scrollToTop = scrollToTop.intValue,
-                                photoBehind = rail && showBar,
-                                onPhotoChange = { railPhoto = it },
-                                deepLink = cityTarget ?: deepLink,
-                                onDeepLinkHandled = {
-                                    cityTarget = null
-                                    onDeepLinkHandled()
+                        "ciudades" -> tabStates.SaveableStateProvider("ciudades") {
+                            CitiesScreen(
+                                viewModel = viewModel,
+                                onOpenPlace = { id ->
+                                    cityTarget = DeepLinkTarget(id, null)
+                                    showCities = false
+                                },
+                                onLocationPermission = { granted ->
+                                    hasPermission = granted
+                                    if (granted) viewModel.refresh()
+                                },
+                                // Hace falta una segunda ciudad (o "Mi ubicación" y una guardada).
+                                canCompare = pages.size > 1,
+                                // Arranca con la ciudad que se mira en el pronóstico y las que le siguen.
+                                onCompare = {
+                                    compareIds = (listOf(tabId) + pages.filter { it != tabId }).take(5).joinToString("|")
+                                },
+                                focusSearch = focusCitySearch,
+                                onSearchFocused = { focusCitySearch = false },
+                            )
+                        }
+                        "ajustes" -> tabStates.SaveableStateProvider("ajustes") {
+                            SettingsScreen(
+                                viewModel = viewModel,
+                                onBack = { showSettings = false },
+                                onShowWelcome = { showWelcome = true },
+                                onLocationPermission = { granted ->
+                                    hasPermission = granted
+                                    if (granted) viewModel.refresh()
                                 },
                             )
+                        }
+                        "permiso" -> PermissionScreen(
+                            onAllow = { LocationAsk.request(context, launcher) },
+                            onPickCity = openCitySearch,
+                        )
+                        else -> tabStates.SaveableStateProvider("clima") {
+                            if (forecastShownAt[0] == 0L) forecastShownAt[0] = SystemClock.uptimeMillis()
+                            // Al cambiar las unidades se rearma el pronóstico para que todos los textos se reformateen.
+                            key(units) {
+                                WeatherPager(
+                                    pages,
+                                    pagerState,
+                                    viewModel,
+                                    onOpenCities = { showCities = true },
+                                    onOpenRadar = { lat, lon -> radarAt = "$lat,$lon" },
+                                    shownAt = forecastShownAt[0],
+                                    onBarHiddenChange = { forecastHidesBar.value = it },
+                                    scrollToTop = scrollToTop.intValue,
+                                    photoBehind = rail && showBar,
+                                    onPhotoChange = { railPhoto = it },
+                                    deepLink = cityTarget ?: deepLink,
+                                    onDeepLinkHandled = {
+                                        cityTarget = null
+                                        onDeepLinkHandled()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -631,6 +636,7 @@ fun WeatherRoute(
                 },
                 modifier = barModifier,
                 vertical = vertical,
+                backdrop = navBackdrop,
             )
         }
         if (rail) {
@@ -651,6 +657,7 @@ fun WeatherRoute(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 // Al bajar en el pronóstico se va para abajo y vuelve al subir; en las otras
