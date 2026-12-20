@@ -8,6 +8,7 @@ App Android de clima con widgets Material You, al estilo de los Pixel.
 - **Ajustes ordenados por categoría** (engranaje, arriba a la derecha): pantalla del clima, unidades, notificaciones, ubicación, fondo de pantalla, widgets y acerca de, cada una con un resumen de cómo está.
 - **Claro y oscuro**: tema del sistema, claro u oscuro, y color de acento (del fondo de pantalla con Material You, azul, verde, naranja, rosa o violeta) en *Ajustes → Apariencia*. Sobre el cielo, los íconos del sistema van siempre claros.
 - **Ícono de la app** a elección (Monograma, Noche, Atardecer o Claro), con `activity-alias`: la actividad real es `ClimaActivity` y el alias del ícono de siempre conserva el nombre `.MainActivity` para no romper los accesos de la pantalla de inicio.
+- **Adaptive Weather (1.44)**: portada con encabezado de temperatura e ilustración separados, aviso climático prioritario y tarjetas translúcidas de horas y días. Cinco días visibles (tres en modo compacto), ampliables hasta 14 (7 en compacto).
 - **Pantalla del clima a medida** (*Ajustes → Pantalla del clima*): tamaño de la temperatura y qué datos van debajo, pronóstico compacto, cielo animado, reducido o quieto, fondo de cielo o foto del lugar (libre, de Wikimedia Commons, desenfocada y con el crédito del autor), y orden de las tarjetas.
 - **Apodos para las ciudades** (deslizar a la derecha en *Ciudades*): se ven en el pronóstico, los widgets y los avisos.
 - **Datos**: temperatura por hora en gráfico (tocá una hora para ver sensación térmica, viento y lluvia), humedad, viento, UV, calidad del aire, presión, visibilidad, amanecer/atardecer y fase lunar, con medidores, brújula, arco del sol y dibujo de la luna.
@@ -98,3 +99,11 @@ Los tests corren con `./gradlew :core:testDebugUnitTest`. Las capturas de pantal
 ## Ubicación en segundo plano
 
 Sin el permiso "Permitir todo el tiempo", Android no siempre entrega la ubicación con la app cerrada y el widget usa la última conocida. Se activa en *Ajustes → Ubicación → Con la app cerrada*.
+
+### Inicio adaptativo
+
+`ForecastContent` decide los paneles por su ancho útil (descontando riel y áreas seguras): una columna por debajo de 600 dp, dos desde 600 dp y tres desde 1100 dp. Con letra grande los umbrales crecen. En dos paneles, el ahora y las métricas quedan a la izquierda; horas y días a la derecha. Cada panel tiene desplazamiento independiente. Al abrir por primera vez un formato, busca la tarjeta visible por su clave; al regresar a un formato ya visitado, recupera su propia posición. La expansión de días y selección/desplazamiento horizontal de horas también se conservan en la pantalla de la ciudad.
+
+Se conservan el orden y la visibilidad elegidos dentro de cada panel, el tamaño y líneas del encabezado, unidades, densidad, fondos y la barra Liquid Glass. Las filas diarias saltan a dos líneas cuando no cabe el rango; los mosaicos se apilan con poco ancho o letra grande. No hay bibliotecas nuevas. Las animaciones usan las físicas y la escala de duración de Compose, y el vidrio existente mantiene contraste sin exigir desenfoque.
+
+Pruebas: `AdaptiveForecastTest` cubre umbrales, orden, visibilidad, continuidad por clave y adaptación de filas. `CapturasTest` genera teléfono claro/oscuro, plegable claro/oscuro y con letra ampliada, tablet, e incluye el riel o cápsula con su espacio reservado.

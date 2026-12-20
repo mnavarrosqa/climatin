@@ -1,5 +1,6 @@
 package com.mnavarrosqa.clima.ui
 
+import com.mnavarrosqa.clima.ui.theme.Appearance
 import com.mnavarrosqa.clima.ui.theme.LocalDarkTheme
 import com.mnavarrosqa.clima.data.tr
 import androidx.compose.animation.core.Animatable
@@ -7,6 +8,8 @@ import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -168,36 +171,35 @@ fun DetailsGrid(snapshot: WeatherSnapshot, modifier: Modifier = Modifier, part: 
     val hour = remember(snapshot, tick) { snapshot.nowAtPlace().truncatedTo(java.time.temporal.ChronoUnit.HOURS) }
     val others = remember(snapshot, hour, past, night, Units.current, Lang.isSpanish) { hourlyDetails(snapshot, past, night) }
     val details = remember(sky, others) { listOfNotNull(sky?.first) + others }
-    // Los anchos van solos; los demás de a dos, con la misma altura por fila.
-    val rows = remember(details) {
-        buildList<List<Detail>> {
-            var pending: Detail? = null
-            details.forEach { detail ->
-                if (detail.wide) {
-                    add(listOf(detail))
-                } else if (pending == null) {
-                    pending = detail
-                } else {
-                    add(listOf(pending!!, detail))
-                    pending = null
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val twoAcross = detailTilesTwoAcross(maxWidth.value, LocalDensity.current.fontScale)
+        // En un panel estrecho o letra grande las tarjetas son de ancho completo.
+        val rows = remember(details, twoAcross) {
+            buildList<List<Detail>> {
+                var pending: Detail? = null
+                details.forEach { detail ->
+                    if (!twoAcross || detail.wide) {
+                        add(listOf(detail))
+                    } else if (pending == null) {
+                        pending = detail
+                    } else {
+                        add(listOf(pending!!, detail))
+                        pending = null
+                    }
                 }
+                pending?.let { add(listOf(it)) }
             }
-            pending?.let { add(listOf(it)) }
         }
-    }
-    // En dos paneles se reparten: la izquierda (que ya tiene la temperatura) se lleva menos.
-    val split = rows.size / 2
-    val shown = when (part) {
-        DetailsPart.ALL -> rows
-        DetailsPart.FIRST -> rows.take(split)
-        DetailsPart.SECOND -> rows.drop(split)
-    }
-    if (shown.isEmpty()) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Con clave por tarjeta: si aparece o se va una (de día a noche, el aire), el estado de cada
-        // una (la explicación abierta, la animación) no pasa a la de al lado.
-        shown.forEach { row ->
-            key(row.joinToString("|") { it.label }) { TileRow(row) }
+        val split = rows.size / 2
+        val shown = when (part) {
+            DetailsPart.ALL -> rows
+            DetailsPart.FIRST -> rows.take(split)
+            DetailsPart.SECOND -> rows.drop(split)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(if (Appearance.compactLayout) 8.dp else 12.dp)) {
+            shown.forEach { row ->
+                key(row.joinToString("|") { it.label }) { TileRow(row, fullWidth = !twoAcross) }
+            }
         }
     }
 }
@@ -527,9 +529,9 @@ private const val PART_VISUAL = 2
  * dibujo va abajo de todo, como antes.
  */
 @Composable
-private fun TileRow(row: List<Detail>) {
+private fun TileRow(row: List<Detail>, fullWidth: Boolean = false) {
     // Una tarjeta chica sola ocupa la mitad, con el lugar de al lado vacío.
-    val columns = if (row.size == 1 && !row[0].wide) 2 else row.size
+    val columns = if (!fullWidth && row.size == 1 && !row[0].wide) 2 else row.size
     // El texto y los dibujos quedan fuera del Surface: los colores del vidrio se ponen a mano.
     OnSkyGlass {
         Layout(

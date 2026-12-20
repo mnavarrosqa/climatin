@@ -1,7 +1,27 @@
 package com.mnavarrosqa.clima
 
 import android.app.Application
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Density
+import com.mnavarrosqa.clima.ui.BottomBarSpace
+import com.mnavarrosqa.clima.ui.LocalBottomBarSpace
+import com.mnavarrosqa.clima.ui.NavRailSpace
+import com.mnavarrosqa.clima.ui.NavRailMinWidth
+import com.mnavarrosqa.clima.ui.NavTab
+import com.mnavarrosqa.clima.ui.FloatingNavBar
+import com.mnavarrosqa.clima.ui.MapTabIcon
+import com.mnavarrosqa.clima.ui.CitiesTabIcon
+import com.mnavarrosqa.clima.ui.ForecastCard
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,17 +85,17 @@ class CapturasTest {
                 isDay = (now.plusHours(i.toLong()).hour) in 7..19,
             )
         }
-        val days = (0 until 10).map { i ->
+        val days = (0 until 14).map { i ->
             val date = now.toLocalDate().plusDays(i.toLong())
             Day(
                 date = date.toString(),
-                code = listOf(2, 61, 3, 0, 1, 80, 2, 0, 3, 95)[i],
+                code = listOf(2, 61, 3, 0, 1, 80, 2, 0, 3, 95)[i % 10],
                 max = 24.0 - (i % 4) * 2,
                 min = 12.0 - (i % 3),
                 sunrise = date.atTime(6, 42).toString(),
                 sunset = date.atTime(19, 58).toString(),
                 uvIndex = 7.0,
-                precipitationProbability = listOf(10, 80, 30, 0, 5, 60, 10, 0, 20, 90)[i],
+                precipitationProbability = listOf(10, 80, 30, 0, 5, 60, 10, 0, 20, 90)[i % 10],
             )
         }
         return WeatherSnapshot(
@@ -90,21 +110,43 @@ class CapturasTest {
         )
     }
 
-    private fun capture(name: String, language: String) {
+    private fun capture(name: String, language: String, fontScale: Float = 1f) {
         Locale.setDefault(Locale.forLanguageTag(language))
         compose.mainClock.autoAdvance = false
         val snapshot = sample()
         compose.setContent {
             ClimaTheme {
-                Box(Modifier.fillMaxSize()) {
-                    AnimatedSky(WeatherCodes.kind(snapshot.current.code), snapshot.current.isDay, Modifier.fillMaxSize())
-                    ForecastContent(
-                        snapshot = snapshot,
-                        isCurrentLocation = true,
-                        error = null,
-                        onDay = {},
-                        onOpenRadar = { _, _ -> },
-                    )
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val rail = maxWidth >= NavRailMinWidth && maxHeight >= 320.dp
+                        AnimatedSky(WeatherCodes.kind(snapshot.current.code), snapshot.current.isDay, Modifier.fillMaxSize())
+                        CompositionLocalProvider(LocalBottomBarSpace provides if (rail) 0.dp else BottomBarSpace) {
+                            Box(Modifier.fillMaxSize().padding(start = if (rail) NavRailSpace else 0.dp)) {
+                                ForecastContent(
+                                    snapshot = snapshot, isCurrentLocation = true, error = null,
+                                    onDay = {}, onOpenRadar = { _, _ -> },
+                                    cards = ForecastCard.entries.filter { it != ForecastCard.RADAR },
+                                )
+                            }
+                        }
+                        // Reproduce la reserva de espacio y el riel/la cápsula reales.
+                        FloatingNavBar(
+                            selected = NavTab.CLIMA, overSky = true, onSelect = {}, mapEnabled = true,
+                            icon = { tab, tint, _ ->
+                                when (tab) {
+                                    NavTab.CLIMA -> Image(painterResource(WeatherCodes.icon(snapshot.current.code)),
+                                        contentDescription = null, modifier = Modifier.size(24.dp))
+                                    NavTab.MAPA -> Icon(MapTabIcon, null, tint = tint)
+                                    NavTab.CIUDADES -> Icon(CitiesTabIcon, null, tint = tint)
+                                    NavTab.AJUSTES -> Icon(Icons.Rounded.Settings, null, tint = tint)
+                                }
+                            },
+                            modifier = if (rail) Modifier.align(Alignment.CenterStart).padding(start = 12.dp)
+                                else Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 12.dp),
+                            vertical = rail,
+                        )
+                    }
                 }
             }
         }
@@ -131,6 +173,14 @@ class CapturasTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-xhdpi")
     fun tablet() = capture("tablet-es", "es-AR")
+
+    @Test
+    @Config(qualifiers = "w841dp-h900dp-night-xhdpi")
+    fun plegableOscuro() = capture("plegable-oscuro-es", "es-AR")
+
+    @Test
+    @Config(qualifiers = "w841dp-h900dp-xhdpi")
+    fun plegableLetraGrande() = capture("plegable-letra-grande-es", "es-AR", fontScale = 1.5f)
 
     /** Los cuatro diseños del fondo de pantalla, de día con algo de nubes y de noche con lluvia. */
     @Test

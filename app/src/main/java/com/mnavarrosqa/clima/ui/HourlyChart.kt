@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.MutableState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -88,6 +90,9 @@ fun HourlyChart(
     yesterday: List<Double?> = emptyList(),
     /** Alertas vigentes en estas horas: una franja de su color arriba del gráfico. */
     alerts: List<AlertSpan> = emptyList(),
+    // El inicio adaptativo puede conservar ambos estados cuando el gráfico cambia de panel.
+    selectionState: MutableState<Int?>? = null,
+    scrollState: ScrollState? = null,
 ) {
     if (hours.isEmpty()) return
     // Los colores salen de la superficie donde está el gráfico: blancos sobre el vidrio del
@@ -111,13 +116,15 @@ fun HourlyChart(
         reveal.animateTo(1f, tween(1100, easing = EaseOutCubic))
     }
 
-    var selected by rememberSaveable(hours.first().time) { mutableStateOf<Int?>(null) }
+    val localSelection = rememberSaveable(hours.first().time) { mutableStateOf<Int?>(null) }
+    var selected by (selectionState ?: localSelection)
     val view = LocalView.current
     val select: (Int) -> Unit = { index ->
         Haptics.tick(view)
         selected = if (selected == index) null else index
     }
-    val scroll = rememberScrollState()
+    val localScroll = rememberScrollState()
+    val scroll = scrollState ?: localScroll
     // Hora y marca de sol de cada columna, calculadas una vez: Hour.dateTime parsea el texto en
     // cada acceso y antes se recalculaba en cada recomposición.
     val labels = remember(hours) { hours.mapIndexed { i, h -> if (i == 0) tr("Ahora", "Now") else compactHour(h.dateTime) } }
