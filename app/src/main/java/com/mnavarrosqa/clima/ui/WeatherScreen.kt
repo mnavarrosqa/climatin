@@ -22,7 +22,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -67,6 +66,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import kotlinx.coroutines.launch
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshotFlow
@@ -1131,15 +1131,11 @@ private fun WeatherPage(
     )
 }
 
-/** Ancho desde el que el pronóstico se divide en dos paneles (plegables abiertos y tablets). */
 private val TwoPaneWidth = 600.dp
-
-/** Desde este ancho (tablet apaisada) van tres columnas. */
-private val ThreePaneWidth = 1100.dp
 
 /**
  * El pronóstico de un lugar. En pantallas angostas va en una columna; en anchas, en dos paneles:
- * el cielo, la temperatura y los avisos a la izquierda, y horas, días y detalles a la derecha.
+ * el ahora, los avisos y detalles a la izquierda, y los pronósticos a la derecha.
  * No depende del ViewModel, así se puede capturar en los tests de pantalla.
  */
 @Composable
@@ -1167,13 +1163,31 @@ fun ForecastContent(
     /** La foto del lugar que se ve de fondo, si hay: el vidrio va al máximo y abajo va su crédito. */
     photo: PlacePhoto? = null,
 ) {
-    // La lista del resumen (la única en pantallas angostas) decide si el encabezado se achica.
-    val summaryState = rememberLazyListState()
-    // Las otras columnas de los paneles: también cuentan para calmar el cielo al desplazar.
-    val middleState = rememberLazyListState()
-    val lastState = rememberLazyListState()
-    val scrolling by remember {
-        derivedStateOf { summaryState.isScrollInProgress || middleState.isScrollInProgress || lastState.isScrollInProgress }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Este ancho ya descuenta el riel y las áreas seguras de WeatherRoute.
+    val layout = if (snapshot == null) ForecastLayout.SINGLE else forecastLayout(maxWidth.value, LocalDensity.current.fontScale)
+    val availableWidth = maxWidth
+    // Estados independientes por tamaño; también sobreviven al cambio de configuración.
+    val phoneState = rememberLazyListState()
+    val dualLeft = rememberLazyListState()
+    val dualRight = rememberLazyListState()
+    val tripleLeft = rememberLazyListState()
+    val tripleMiddle = rememberLazyListState()
+    val tripleRight = rememberLazyListState()
+    fun statesFor(mode: ForecastLayout): List<LazyListState> = when (mode) {
+        ForecastLayout.SINGLE -> listOf(phoneState)
+        ForecastLayout.DUAL -> listOf(dualLeft, dualRight)
+        ForecastLayout.TRIPLE -> listOf(tripleLeft, tripleMiddle, tripleRight)
+    }
+    val activeStates = remember(layout) { statesFor(layout) }
+    val summaryState = activeStates.first()
+    val middleState = activeStates.getOrElse(1) { dualRight }
+    val lastState = activeStates.getOrElse(2) { tripleRight }
+    var visitedLayouts by rememberSaveable { mutableIntStateOf(0) }
+    var previousLayout by rememberSaveable { mutableStateOf<String?>(null) }
+    var daysExpanded by rememberSaveable { mutableStateOf(false) }
+    val scrolling by remember(layout) {
+        derivedStateOf { activeStates.any { it.isScrollInProgress } }
     }
     LaunchedEffect(scrolling) { onScrollingChange(scrolling) }
     // Barra de abajo: al bajar pide esconderse y al subir, volver. Se acumula el recorrido en una
@@ -1200,10 +1214,10 @@ fun ForecastContent(
     // Arriba de todo siempre se ve. snapshotFlow: se avisa solo al cambiar, sin recomponer el
     // pronóstico con cada píxel.
     val reportHideBar by rememberUpdatedState(onHideBarChange)
-    LaunchedEffect(Unit) {
+    LaunchedEffect(layout) {
+        wantsBarHidden.value = false
         snapshotFlow {
-            wantsBarHidden.value &&
-                (summaryState.canScrollBackward || middleState.canScrollBackward || lastState.canScrollBackward)
+            wantsBarHidden.value && activeStates.any { it.canScrollBackward }
         }.collect { reportHideBar(it) }
     }
     // Lo que ya valía al armarse no cuenta: si no, al volver de otra pestaña subiría solo.
@@ -1211,7 +1225,7 @@ fun ForecastContent(
     LaunchedEffect(scrollToTop) {
         if (scrollToTop != initialScrollToTop) {
             // Solo las listas que están en pantalla y bajaron: las otras no tienen a dónde subir.
-            listOf(summaryState, middleState, lastState).forEach { state ->
+            activeStates.forEach { state ->
                 if (state.canScrollBackward) launch { state.animateScrollToItem(0) }
             }
         }
@@ -1246,7 +1260,7 @@ fun ForecastContent(
     }
     val heroIndex = listOfNotNull(banner, status).size
     val collapseAt = with(LocalDensity.current) { 180.dp.roundToPx() }
-    val isCollapsed by remember(heroIndex) {
+    val isCollapsed by remember(heroIndex, summaryState, collapseAt) {
         derivedStateOf {
             summaryState.firstVisibleItemIndex > heroIndex ||
                 (summaryState.firstVisibleItemIndex == heroIndex && summaryState.firstVisibleItemScrollOffset > collapseAt)
@@ -1268,9 +1282,12 @@ fun ForecastContent(
         bottom = insets.calculateBottomPadding() + 24.dp + LocalBottomBarSpace.current,
     )
     val spacing = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
-    // La frase va como encabezado de "Próximas horas", como el resumen del Clima de Apple; si esa
-    // tarjeta está oculta, va sola arriba.
-    val headlineInHours = ForecastCard.HOURS in cards
+    // El aviso de la próxima hora ya describe la lluvia inminente; no repetimos ese aviso.
+    val insight = headline.takeIf { nextRain == null }
+    val hourKey = minute / 3_600_000
+    val hours = remember(snapshot, hourKey) { snapshot?.upcomingHours(24).orEmpty() }
+    val hourSelection = rememberSaveable(hours.firstOrNull()?.time) { mutableStateOf<Int?>(null) }
+    val hourScroll = rememberScrollState()
     // Cuán claro es el cielo de este lugar ahora: de eso dependen el velo y el vidrio de las tarjetas.
     val skyBrightness = remember(snapshot, minute, photo) {
         if (photo != null) {
@@ -1362,37 +1379,30 @@ fun ForecastContent(
                     Box(Modifier.reveal(1, shownAt)) { NextHourRainCard(snapshot, values) }
                 }
             }
-            // Las alertas ya tienen su tarjeta: la frase busca lo siguiente más útil.
-            if (!headlineInHours) {
-                headline?.let { text ->
-                    item(key = "frase", contentType = "frase") {
-                        Box(Modifier.reveal(1, shownAt)) {
-                            GlassCard(title = null) {
-                                Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 20.dp))
-                            }
-                        }
-                    }
+            // Una señal útil y compacta por encima de las horas, incluso si están ocultas.
+            insight?.let { text ->
+                item(key = "frase", contentType = "frase") {
+                    Box(Modifier.reveal(1, shownAt)) { ForecastInsight(text) }
                 }
             }
         }
     }
     // Cada tarjeta, en el orden que eligió la persona (Ajustes → Pantalla del clima).
-    // En paneles, los detalles se pueden repartir en dos mitades ([part]).
     val card: LazyListScope.(ForecastCard, Int, DetailsPart) -> Unit = { which, index, part ->
         if (snapshot != null) {
             item(key = which.name + part.name, contentType = which.name) {
                 Box(Modifier.reveal(index, shownAt)) {
                     when (which) {
-                        ForecastCard.HOURS -> GlassCard(tr("Próximas horas", "Next hours"), summary = headline) {
+                        ForecastCard.HOURS -> ForecastHomeCard(tr("Próximas horas", "Next hours")) {
                             // Con la hora en la clave: si la pantalla queda abierta, el gráfico avanza solo.
-                            val hourKey = minute / 3_600_000
                             val sunEvents = remember(snapshot, hourKey) { sunEventsOf(snapshot.days).filter { it.time.isAfter(snapshot.nowAtPlace()) } }
-                            val hours = remember(snapshot, hourKey) { snapshot.upcomingHours(24) }
-                            val yesterday = remember(snapshot) { snapshot.yesterdayAt(hours) }
+                            val yesterday = remember(snapshot, hours) { snapshot.yesterdayAt(hours) }
                             val alertSpans = remember(snapshot) { alertSpans(snapshot) }
-                            HourlyChart(hours, sunEvents = sunEvents, yesterday = yesterday, alerts = alertSpans)
+                            HourlyChart(hours, sunEvents = sunEvents, yesterday = yesterday, alerts = alertSpans,
+                                selectionState = hourSelection, scrollState = hourScroll)
                         }
-                        ForecastCard.DAYS -> DailyCard(snapshot, onDay = onDay, shownAt = shownAt)
+                        ForecastCard.DAYS -> DailyCard(snapshot, onDay = onDay, shownAt = shownAt,
+                            expanded = daysExpanded, onExpandedChange = { daysExpanded = it })
                         ForecastCard.RADAR -> radarShown?.let { preview ->
                             RadarCard(preview, onClick = { onOpenRadar(snapshot.latitude, snapshot.longitude) })
                         }
@@ -1424,16 +1434,56 @@ fun ForecastContent(
         }
     }
     // Las tarjetas elegidas, en su orden, que van en una columna: [pick] dice si va y con qué parte.
-    fun LazyListScope.cardsWhere(pick: (ForecastCard) -> DetailsPart?) {
-        cards.forEachIndexed { i, which ->
-            // Sin lluvia a la vista (o sin vista previa todavía) la tarjeta del mapa no va.
-            if (which == ForecastCard.RADAR && radarShown == null) return@forEachIndexed
-            pick(which)?.let { part -> card(which, 2 + i, part) }
+    fun LazyListScope.paneItems(pane: List<ForecastCard>) {
+        pane.forEach { which -> card(which, 2 + cards.indexOf(which), DetailsPart.ALL) }
+    }
+
+    // La primera vez que se abre otro formato, trasladamos el bloque visible por clave,
+    // no por índice (p. ej. DAYS pasa de la columna única al panel derecho). Al volver a
+    // un formato ya visitado, se recuperan sus propios desplazamientos independientes.
+    val visibleCards = cards.filter { it != ForecastCard.RADAR || radarShown != null }
+    val paneCards = forecastPaneCards(layout, visibleCards)
+    val summaryKeys = buildList {
+        if (banner != null) add("aviso")
+        if (status != null) add("estado")
+        if (snapshot == null) {
+            add(if (error != null || offline) "vacio" else "esqueleto")
+        } else {
+            add("encabezado")
+            alerts.forEach { add("alerta-" + it.id) }
+            if (nextRain != null) add("proxima-hora")
+            if (insight != null) add("frase")
         }
+    }
+    val paneKeys = paneCards.mapIndexed { index, pane ->
+        buildList {
+            if (index == 0) addAll(summaryKeys)
+            if (snapshot != null) {
+                pane.forEach { add(it.name + DetailsPart.ALL.name) }
+                if (index == (if (layout == ForecastLayout.SINGLE) 0 else 1)) {
+                    add("pie")
+                    if (photo != null) add("foto")
+                }
+            }
+        }
+    }
+    LaunchedEffect(layout) {
+        val previous = previousLayout?.let { name -> ForecastLayout.entries.firstOrNull { it.name == name } }
+        val bit = 1 shl layout.ordinal
+        if (previous != null && previous != layout && (visitedLayouts and bit) == 0) {
+            for (old in statesFor(previous)) {
+                if (old.firstVisibleItemIndex == 0 && old.firstVisibleItemScrollOffset == 0) continue
+                val first = old.layoutInfo.visibleItemsInfo.firstOrNull { it.index == old.firstVisibleItemIndex }
+                val destination = first?.key?.let { forecastAnchor(paneKeys, it) } ?: continue
+                activeStates[destination.pane].scrollToItem(destination.index, old.firstVisibleItemScrollOffset)
+            }
+        }
+        visitedLayouts = visitedLayouts or bit
+        previousLayout = layout.name
     }
 
     CompositionLocalProvider(LocalSkyBrightness provides skyBrightness) {
-    BoxWithConstraints(
+    Box(
         Modifier
             .fillMaxSize()
             .nestedScroll(barScroll)
@@ -1455,7 +1505,7 @@ fun ForecastContent(
             // Sin pronóstico todavía (cargando o con error) en pantalla ancha: una columna
             // centrada. Repartido en paneles, el esqueleto o el aviso ocupaban solo el de la
             // izquierda y el resto quedaba vacío.
-            snapshot == null && maxWidth >= TwoPaneWidth -> LazyColumn(
+            snapshot == null && availableWidth >= TwoPaneWidth -> LazyColumn(
                 state = summaryState,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1467,7 +1517,7 @@ fun ForecastContent(
                 summary()
             }
             // Tablet apaisada: el ahora, lo que viene y los detalles, en tres columnas.
-            maxWidth >= ThreePaneWidth -> Row(Modifier.fillMaxSize()) {
+            layout == ForecastLayout.TRIPLE -> Row(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = summaryState,
                     modifier = Modifier.weight(0.31f).fillMaxSize(),
@@ -1475,7 +1525,7 @@ fun ForecastContent(
                     verticalArrangement = spacing,
                 ) {
                     summary()
-                    cardsWhere { if (it == ForecastCard.RADAR) DetailsPart.ALL else null }
+                    paneItems(paneCards[0])
                 }
                 LazyColumn(
                     state = middleState,
@@ -1483,7 +1533,7 @@ fun ForecastContent(
                     contentPadding = panePadding(first = false, last = false),
                     verticalArrangement = spacing,
                 ) {
-                    cardsWhere { if (it == ForecastCard.HOURS || it == ForecastCard.DAYS) DetailsPart.ALL else null }
+                    paneItems(paneCards[1])
                     footer()
                 }
                 LazyColumn(
@@ -1492,12 +1542,11 @@ fun ForecastContent(
                     contentPadding = panePadding(first = false, last = true),
                     verticalArrangement = spacing,
                 ) {
-                    cardsWhere { if (it == ForecastCard.DETAILS) DetailsPart.ALL else null }
+                    paneItems(paneCards[2])
                 }
             }
-            // Plegable abierto o tablet: dos columnas parejas. Los detalles se reparten entre las
-            // dos (antes iban todos a la izquierda y la derecha quedaba corta).
-            maxWidth >= TwoPaneWidth -> Row(Modifier.fillMaxSize()) {
+            // Plegable abierto: el ahora y todos los detalles a la izquierda; horas y días a la derecha.
+            layout == ForecastLayout.DUAL -> Row(Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = summaryState,
                     modifier = Modifier.weight(0.46f).fillMaxSize(),
@@ -1505,13 +1554,7 @@ fun ForecastContent(
                     verticalArrangement = spacing,
                 ) {
                     summary()
-                    cardsWhere {
-                        when (it) {
-                            ForecastCard.RADAR -> DetailsPart.ALL
-                            ForecastCard.DETAILS -> DetailsPart.FIRST
-                            else -> null
-                        }
-                    }
+                    paneItems(paneCards[0])
                 }
                 LazyColumn(
                     state = middleState,
@@ -1519,13 +1562,7 @@ fun ForecastContent(
                     contentPadding = panePadding(first = false, last = true),
                     verticalArrangement = spacing,
                 ) {
-                    cardsWhere {
-                        when (it) {
-                            ForecastCard.HOURS, ForecastCard.DAYS -> DetailsPart.ALL
-                            ForecastCard.DETAILS -> DetailsPart.SECOND
-                            else -> null
-                        }
-                    }
+                    paneItems(paneCards[1])
                     footer()
                 }
             }
@@ -1536,10 +1573,11 @@ fun ForecastContent(
                 verticalArrangement = spacing,
             ) {
                 summary()
-                cardsWhere { DetailsPart.ALL }
+                paneItems(paneCards[0])
                 footer()
             }
         }
+    }
     }
     }
 }
@@ -1724,107 +1762,72 @@ private fun EmptyForecast(message: String, onRetry: () -> Unit, onPickCity: () -
     }
 }
 
-/** Temperatura grande directo sobre el cielo, como la app de clima del Pixel. */
+/** Cabecera del ahora: el número y la ilustración tienen sus propios espacios. */
 @Composable
 private fun Hero(snapshot: WeatherSnapshot, isCurrentLocation: Boolean) {
     val current = snapshot.current
     val today = snapshot.today()
     val compact = Appearance.compactLayout
-    // Ajustes → Pantalla del clima: tamaño del número y qué datos van debajo.
     val scale = Appearance.heroSize.scale * if (compact) 0.85f else 1f
     val lines = Appearance.heroLines
-    // El ícono va arriba a la derecha, a la altura del nombre, donde el cielo tenía su sol.
-    val iconSize = 112.dp * scale.coerceAtMost(1.1f)
-    Box(Modifier.padding(horizontal = 8.dp, vertical = if (compact) 0.dp else 8.dp)) {
-    AnimatedWeatherIcon(
-        current.code,
-        current.isDay,
-        size = iconSize,
-        modifier = Modifier
-            .align(Alignment.TopEnd)
-            .offset(y = (-16).dp),
-    )
-    Column {
-        Row(Modifier.padding(end = iconSize * 0.8f), verticalAlignment = Alignment.CenterVertically) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (compact) 4.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             if (isCurrentLocation) {
-                Icon(
-                    Icons.Rounded.LocationOn,
-                    contentDescription = tr("Mi ubicación", "My location"),
-                    tint = OnSky,
-                    modifier = Modifier.size(20.dp),
-                )
+                Icon(Icons.Rounded.LocationOn, contentDescription = tr("Mi ubicación", "My location"),
+                    tint = OnSkyVariant, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Text(
-                snapshot.place ?: tr("Mi ubicación", "My location"),
-                style = MaterialTheme.typography.headlineSmall.onSky(),
-                color = OnSky,
-            )
+            Text(snapshot.place ?: tr("Mi ubicación", "My location"),
+                style = MaterialTheme.typography.headlineSmall.onSky(), color = OnSky)
         }
-        // Sin la fecha, como Apple y el Pixel: en un teléfono chico era un renglón que empujaba
-        // las próximas horas fuera de la primera pantalla.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val shownTemperature by animateFloatAsState(
-                    current.temperature.toFloat(),
-                    tween(900, easing = EaseOutCubic),
-                    label = "temperatura",
-                )
-                // El número se achica si no entra en una línea (panel angosto o letra grande),
-                // así el "°" nunca baja de renglón.
-                val temperatureText = shownTemperature.toDouble().degrees()
-                val measurer = rememberTextMeasurer()
-                // Se mide la temperatura final una vez, no cada número de los 900 ms de animación.
-                val targetText = current.temperature.degrees()
-                val measured = remember(targetText, scale, measurer) {
-                    measurer.measure(
-                        targetText,
-                        TextStyle(fontSize = 112.sp * scale, fontWeight = FontWeight.Light, fontFamily = Flex),
-                        softWrap = false,
-                    ).size.width
-                }
-                // Se deja lugar abajo del ícono: el número no se le mete encima.
-                val available = constraints.maxWidth - with(LocalDensity.current) { (iconSize * 0.45f).toPx() }
-                val fit = (available / measured.coerceAtLeast(1)).coerceAtMost(1f) * 0.97f
-                val temperatureSize = 112.sp * scale * fit.coerceAtLeast(0.4f)
-            Column {
-                Text(
-                    temperatureText,
-                    fontSize = temperatureSize,
-                    lineHeight = temperatureSize,
-                    fontWeight = FontWeight.Light,
-                    fontFamily = Flex,
-                    color = OnSky,
-                    style = TextStyle(shadow = SkyShadow),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                AnimatedContent(
-                    targetState = WeatherCodes.description(current.code),
-                    transitionSpec = { fadeIn(tween(400)).togetherWith(fadeOut(tween(200))) },
-                    label = "estado",
-                ) { description ->
-                    Text(description, style = MaterialTheme.typography.titleLarge.onSky(), color = OnSky)
-                }
-                if (today != null && HeroLine.HIGH_LOW in lines) {
-                    Text(
-                        tr("Máx", "High") + " ${today.max.degrees()} · " + tr("Mín", "Low") + " ${today.min.degrees()}",
-                        style = MaterialTheme.typography.bodyLarge.onSky(),
-                        color = OnSkyVariant,
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val iconSize = (maxWidth * 0.34f).coerceIn(48.dp, 120.dp) * scale.coerceIn(0.85f, 1.05f)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val shownTemperature by animateFloatAsState(
+                        current.temperature.toFloat(), Motion.gentle(), label = "temperatura",
                     )
+                    val temperatureText = shownTemperature.toDouble().degrees()
+                    // Mide el destino con la tipografía real. Durante la transición se reserva
+                    // también espacio para el número anterior; no se recorta el símbolo de grado.
+                    val measurer = rememberTextMeasurer()
+                    val targetText = current.temperature.degrees()
+                    val baseSize = 96.sp * scale
+                    val measured = remember(targetText, temperatureText, scale, measurer) {
+                        listOf(targetText, temperatureText).maxOf {
+                            measurer.measure(it, TextStyle(fontSize = baseSize,
+                                fontWeight = FontWeight.Light, fontFamily = Flex), softWrap = false).size.width
+                        }
+                    }
+                    val fit = (constraints.maxWidth.toFloat() / measured.coerceAtLeast(1)).coerceAtMost(1f)
+                    val temperatureSize = baseSize * fit
+                    Column {
+                        Text(temperatureText, fontSize = temperatureSize, lineHeight = temperatureSize,
+                            fontWeight = FontWeight.Light, fontFamily = Flex, color = OnSky,
+                            style = TextStyle(shadow = SkyShadow), maxLines = 1, softWrap = false)
+                        AnimatedContent(
+                            targetState = WeatherCodes.description(current.code),
+                            transitionSpec = { fadeIn(tween(220)).togetherWith(fadeOut(tween(120))) },
+                            label = "estado",
+                        ) { description ->
+                            Text(description, style = MaterialTheme.typography.titleLarge.onSky(), color = OnSky)
+                        }
+                    }
                 }
-                heroExtras(snapshot, lines).takeIf { it.isNotEmpty() }?.let { extras ->
-                    Text(
-                        extras.joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium.onSky(),
-                        // Letra más chica que el renglón de arriba: va en blanco pleno.
-                        color = OnSky,
-                    )
-                }
-            }
+                Spacer(Modifier.width(8.dp))
+                AnimatedWeatherIcon(current.code, current.isDay, size = iconSize)
             }
         }
-    }
+        if (today != null && HeroLine.HIGH_LOW in lines) {
+            Text(tr("Máx", "High") + " ${today.max.degrees()} · " + tr("Mín", "Low") + " ${today.min.degrees()}",
+                style = MaterialTheme.typography.bodyLarge.onSky(), color = OnSkyVariant)
+        }
+        heroExtras(snapshot, lines).takeIf { it.isNotEmpty() }?.let { extras ->
+            Text(extras.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.onSky(), color = OnSky)
+        }
     }
 }
 
@@ -2031,11 +2034,41 @@ fun GlassCard(title: String?, summary: String? = null, content: @Composable () -
     }
 }
 
+/** Títulos y aviso del inicio adaptativo; conserva el vidrio y contraste del cielo. */
+@Composable
+private fun ForecastHomeCard(title: String, content: @Composable () -> Unit) {
+    SkyGlass(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(vertical = if (Appearance.compactLayout) 10.dp else 14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 18.dp))
+            Spacer(Modifier.height(if (Appearance.compactLayout) 6.dp else 10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ForecastInsight(message: String) {
+    SkyGlass(Modifier.fillMaxWidth(), strong = true) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(surfaceInk().highlight),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = surfaceInk().accent,
+                    modifier = Modifier.size(22.dp))
+            }
+            Text(message, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
 /** Anchos de las columnas de una fila de día, medidos del texto: con letra grande no se cortan. */
 private class DayColumns(val label: Dp, val mark: Dp, val temperature: Dp)
 
 @Composable
-private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: Long = 0L) {
+private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: Long = 0L,
+    expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
+) {
     // Compacto: una semana en vez de dos.
     val compact = Appearance.compactLayout
     val days = snapshot.upcomingDays(if (compact) 7 else 14)
@@ -2062,12 +2095,10 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
         )
     }
     val todayBackground = surfaceInk().highlight
-    // En una sola columna, los 14 días hacían muy largo el recorrido hasta los detalles: se ven
-    // los primeros 3 y el resto con "Ver los 14 días". Con paneles hay lugar y van todos.
-    val singleColumn = LocalConfiguration.current.screenWidthDp.dp < TwoPaneWidth
-    val collapsible = singleColumn && days.size > SHOWN_DAYS
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    GlassCard(tr("Próximos ${days.size} días", "Next ${days.size} days")) {
+    // Cinco días de entrada en cualquier formato; tres con la preferencia de densidad compacta.
+    val shownDays = if (compact) 3 else 5
+    val collapsible = days.size > shownDays
+    ForecastHomeCard(tr("Próximos ${days.size} días", "Next ${days.size} days")) {
         // Compacto junta las filas; la fila en sí no baja de 48 dp, que es lo que se toca.
         Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
             @Composable
@@ -2091,10 +2122,10 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
                         .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 6.dp),
                 )
             }
-            val first = if (collapsible) SHOWN_DAYS else days.size
+            val first = if (collapsible) shownDays else days.size
             for (index in 0 until first) row(index)
             if (collapsible) {
-                AnimatedVisibility(visible = expanded, enter = expandVertically(), exit = shrinkVertically()) {
+                AnimatedVisibility(visible = expanded, enter = expandVertically(animationSpec = Motion.gentle()), exit = shrinkVertically(animationSpec = Motion.gentle())) {
                     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp)) {
                         for (index in first until days.size) row(index)
                     }
@@ -2105,7 +2136,7 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
                     Modifier
                         .fillMaxWidth()
                         .clip(ClimaShapes.inner)
-                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .clickable(role = Role.Button) { onExpandedChange(!expanded) }
                         .heightIn(min = 48.dp)
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -2128,9 +2159,6 @@ private fun DailyCard(snapshot: WeatherSnapshot, onDay: (Day) -> Unit, shownAt: 
         }
     }
 }
-
-/** Días que se ven de entrada en una sola columna; el resto, al tocar "Ver los 14 días". */
-private const val SHOWN_DAYS = 3
 
 @Composable
 private fun DayRow(
@@ -2156,52 +2184,70 @@ private fun DayRow(
         if (windy) append(", " + tr("con viento", "windy"))
         if (strongSun) append(", " + tr("sol fuerte", "strong sun"))
     }
-    Row(
-        modifier.clearAndSetSemantics {
+    BoxWithConstraints(
+        modifier.fillMaxWidth().clearAndSetSemantics {
             contentDescription = spoken
             role = Role.Button
         },
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.width(columns.label))
-        Image(
-            painter = painterResource(WeatherCodes.icon(day.code)),
-            contentDescription = WeatherCodes.description(day.code),
-            modifier = Modifier.size(28.dp),
-        )
-        Box(Modifier.width(columns.mark), contentAlignment = Alignment.Center) {
-            when {
-                // Celeste fijo: el terciario del tema cambiaba con el color dinámico.
-                probability >= 10 -> Text("$probability%", style = MaterialTheme.typography.labelMedium, color = ink.rain, maxLines = 1)
-                windy -> Icon(WindIcon, contentDescription = null, tint = ink.variant, modifier = Modifier.size(18.dp))
-                strongSun -> Icon(SunIcon, contentDescription = null, tint = ink.sun, modifier = Modifier.size(18.dp))
+        // En panel angosto o con letra grande el rango pasa a un segundo renglón;
+        // no se pierde ninguna cifra por medir columnas contra el ancho de toda la pantalla.
+        val twoLines = dailyRowNeedsTwoLines(maxWidth.value, columns.label.value,
+            columns.mark.value, columns.temperature.value)
+        @Composable
+        fun Mark() {
+            Box(Modifier.width(columns.mark), contentAlignment = Alignment.Center) {
+                when {
+                    probability >= 10 -> Text("$probability%", style = MaterialTheme.typography.labelMedium, color = ink.rain, maxLines = 1)
+                    windy -> Icon(WindIcon, contentDescription = null, tint = ink.variant, modifier = Modifier.size(18.dp))
+                    strongSun -> Icon(SunIcon, contentDescription = null, tint = ink.sun, modifier = Modifier.size(18.dp))
+                }
             }
         }
-        Text(
-            day.min.degrees(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = ink.variant,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            modifier = Modifier.width(columns.temperature),
-        )
-        TemperatureRange(
-            min = day.min,
-            max = day.max,
-            weekMin = weekMin,
-            weekMax = weekMax,
-            now = now,
-            shownAt = shownAt,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp),
-        )
-        Text(
-            day.max.degrees(),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            modifier = Modifier.width(columns.temperature),
-        )
+        @Composable
+        fun Weather() {
+            Image(painter = painterResource(WeatherCodes.icon(day.code)),
+                contentDescription = null, modifier = Modifier.size(28.dp))
+        }
+        @Composable
+        fun Minimum() {
+            Text(day.min.degrees(), style = MaterialTheme.typography.bodyMedium, color = ink.variant,
+                textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(columns.temperature))
+        }
+        @Composable
+        fun Maximum() {
+            Text(day.max.degrees(), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                modifier = Modifier.width(columns.temperature))
+        }
+        @Composable
+        fun Range(modifier: Modifier) {
+            TemperatureRange(day.min, day.max, weekMin, weekMax, now, shownAt,
+                modifier.padding(horizontal = 8.dp))
+        }
+        if (twoLines) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Weather()
+                    Mark()
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Minimum()
+                    Range(Modifier.weight(1f))
+                    Maximum()
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                    modifier = Modifier.width(columns.label))
+                Weather()
+                Mark()
+                Minimum()
+                Range(Modifier.weight(1f))
+                Maximum()
+            }
+        }
     }
 }
 
