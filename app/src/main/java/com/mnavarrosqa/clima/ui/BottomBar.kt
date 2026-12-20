@@ -1,11 +1,11 @@
 package com.mnavarrosqa.clima.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,13 +28,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,7 +56,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mnavarrosqa.clima.data.tr
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Pestañas de la barra de abajo. */
@@ -67,7 +69,7 @@ enum class NavTab { CLIMA, MAPA, CIUDADES, AJUSTES }
 val LocalBottomBarSpace = compositionLocalOf { 0.dp }
 
 /** Alto de la píldora. */
-private val BarHeight: Dp = 56.dp
+private val BarHeight: Dp = 60.dp
 
 /** Alto de la barra más su margen con el borde (12 dp arriba y abajo, lo que pone la raíz). */
 val BottomBarSpace: Dp = BarHeight + 24.dp
@@ -95,7 +97,7 @@ private const val SELECTED_EXTRA = 2f
 private val PillPadding = 6.dp
 
 /** La marca de la elegida en la píldora: su alto, su margen con la pestaña y su relleno. */
-private val IndicatorHeight = 40.dp
+private val IndicatorHeight = 46.dp
 private val IndicatorInset = 4.dp
 private val IndicatorPadding = 12.dp
 
@@ -107,10 +109,20 @@ private val RailItemHeight = 60.dp
 private val RailItemGap = 4.dp
 private val RailPadding = 8.dp
 
+/** Acabado personalizable de la cápsula, compartido por la píldora y el riel. */
+data class LiquidNavStyle(
+    val blurRadius: Dp = 16.dp,
+    val skyOpacity: Float = 0.64f,
+    val surfaceOpacity: Float = 0.76f,
+    val highlightAlpha: Float = 0.13f,
+    val shadowElevation: Dp = 6.dp,
+)
+
 /**
  * Barra de navegación flotante y translúcida, como una píldora sobre el contenido. Sobre el cielo
  * va como vidrio oscuro con íconos blancos; sobre Ciudades y Ajustes toma los colores del tema.
- * La marca de la elegida se desliza de una pestaña a otra con un resorte; en la píldora solo la
+ * Los dos extremos de la marca se animan con resortes distintos: se estira y recupera su forma.
+ * En la píldora solo la
  * elegida muestra su nombre (al lado del ícono) y las otras quedan en ícono. Con [vertical] es un
  * riel para el borde de inicio en pantallas anchas, con ícono y nombre en todas.
  *
@@ -125,23 +137,47 @@ fun FloatingNavBar(
     icon: @Composable (NavTab, Color, Boolean) -> Unit,
     modifier: Modifier = Modifier,
     vertical: Boolean = false,
+    backdrop: NavBackdrop? = null,
+    style: LiquidNavStyle = LiquidNavStyle(),
 ) {
+    val hasBlur = backdrop != null && style.blurRadius > 0.dp
     val container by animateColorAsState(
         // Sobre el cielo, el mismo vidrio que las tarjetas pero más opaco: su texto blanco pasa
         // por detrás y con menos se mezclaba con el de la barra.
-        if (overSky) SkySurface.bar else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+        if (overSky) {
+            if (hasBlur) SkySurface.bar.copy(alpha = style.skyOpacity.coerceIn(0f, 1f)) else SkySurface.bar
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                alpha = if (hasBlur) style.surfaceOpacity.coerceIn(0f, 1f) else 0.92f,
+            )
+        },
         label = "barra fondo",
     )
     val selectedContent = if (overSky) SkySurface.content else MaterialTheme.colorScheme.onSecondaryContainer
     val otherContent = if (overSky) SkySurface.contentVariant else MaterialTheme.colorScheme.onSurfaceVariant
-    val indicator = if (overSky) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.secondaryContainer
-    val border = if (overSky) SkySurface.barBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    // Dónde está la marca, en pestañas (0 = Clima). Se lee solo al medir y dibujar: el resorte no
-    // recompone la barra en cada cuadro. Casi sin rebote: con rebote la marca se pasaba de largo.
-    val position = animateFloatAsState(
-        selected.ordinal.toFloat(),
-        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
-        label = "pestaña elegida",
+    val indicator by animateColorAsState(
+        if (overSky) Color.White.copy(alpha = 0.30f)
+        else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f),
+        label = "indicador vidrio",
+    )
+    val border = if (overSky) SkySurface.barBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
+    val highlight = Color.White.copy(alpha = style.highlightAlpha.coerceIn(0f, 1f))
+    // Centro de referencia para detectar un cambio de dirección incluso durante otro movimiento.
+    val target = selected.ordinal.toFloat()
+    val position = animateFloatAsState(target, Motion.gentle(), label = "centro pestaña")
+    val forward = remember(selected) { target >= position.value }
+    // Adelanta el extremo que va hacia el destino; el otro lo sigue, sin reiniciar desde una
+    // pestaña anterior al tocar varias veces. Compose conserva el valor y velocidad del resorte
+    // al retargetear animateFloatAsState y respeta la escala de animación del sistema.
+    val startEdge = animateFloatAsState(
+        target,
+        spring(dampingRatio = 0.87f, stiffness = if (forward) 145f else 380f),
+        label = "extremo inicial líquido",
+    )
+    val endEdge = animateFloatAsState(
+        target,
+        spring(dampingRatio = 0.87f, stiffness = if (forward) 380f else 145f),
+        label = "extremo final líquido",
     )
     val view = LocalView.current
     val select: (NavTab) -> Unit = { tab ->
@@ -152,43 +188,58 @@ fun FloatingNavBar(
     Surface(
         modifier = if (vertical) modifier.width(NavRailWidth) else modifier.widthIn(max = 440.dp).fillMaxWidth(),
         shape = RoundedCornerShape(if (vertical) 32.dp else BarHeight / 2),
-        color = container,
+        color = Color.Transparent,
         border = BorderStroke(1.dp, border),
-        // Sobre el cielo el vidrio es translúcido y la sombra se veía a través, como una franja
-        // oscura en el medio del riel: ahí alcanza con el borde.
-        shadowElevation = if (overSky) 0.dp else 8.dp,
+        shadowElevation = if (overSky) style.shadowElevation / 2 else style.shadowElevation,
     ) {
-        if (vertical) {
-            RailTabs(selected, position, mapEnabled, selectedContent, otherContent, indicator, select, icon)
-        } else {
-            PillTabs(selected, position, mapEnabled, selectedContent, otherContent, indicator, select, icon)
+        Box {
+            // Se desenfoca una copia del contenido de abajo, no los íconos ni las etiquetas.
+            // Solo el rectángulo de la barra se compone en una capa con el efecto.
+            if (hasBlur && backdrop != null) {
+                NavBackdropGlass(backdrop, style.blurRadius, Modifier.matchParentSize())
+            }
+            Box(
+                Modifier.matchParentSize().background(container).background(
+                    Brush.verticalGradient(listOf(highlight, Color.Transparent, Color.Black.copy(alpha = 0.035f))),
+                ),
+            )
+            if (vertical) {
+                RailTabs(selected, startEdge, endEdge, mapEnabled, selectedContent, otherContent, indicator, highlight, select, icon)
+            } else {
+                PillTabs(selected, startEdge, endEdge, mapEnabled, selectedContent, otherContent, indicator, highlight, select, icon)
+            }
         }
     }
 }
 
 /**
- * Las pestañas de la píldora. El ancho se reparte según [position]: la elegida vale
- * 1 + [SELECTED_EXTRA] y las otras 1; en el medio de un cambio el extra se pasa de una a la otra,
- * así el total no cambia y la marca acompaña el borde de las pestañas sin saltos.
+ * El ancho extra de la seleccionada se reparte con resortes independientes. No se expanden
+ * las pestañas intermedias cuando se elige otra lejana. Las áreas táctiles conservan 48 dp
+ * siempre que haya espacio; los extremos del indicador se miden por separado.
  */
 @Composable
 private fun PillTabs(
     selected: NavTab,
-    position: State<Float>,
+    startEdge: State<Float>,
+    endEdge: State<Float>,
     mapEnabled: Boolean,
     selectedContent: Color,
     otherContent: Color,
     indicator: Color,
+    highlight: Color,
     onSelect: (NavTab) -> Unit,
     icon: @Composable (NavTab, Color, Boolean) -> Unit,
 ) {
     val tabs = NavTab.entries
     val count = tabs.size
-    // Cuánto se ve el nombre de cada pestaña: 1 la elegida, 0 las otras, intermedio mientras pasa.
-    fun reveal(index: Int): Float {
-        val at = position.value.coerceIn(0f, count - 1f)
-        return (1f - abs(index - at)).coerceAtLeast(0f)
+    val reveals = tabs.map { tab ->
+        animateFloatAsState(
+            if (tab == selected) 1f else 0f,
+            spring(dampingRatio = 0.87f, stiffness = 260f),
+            label = "ancho ${tab.name}",
+        )
     }
+    fun reveal(index: Int): Float = reveals[index].value.coerceIn(0f, 1f)
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
@@ -197,12 +248,13 @@ private fun PillTabs(
     ) {
         // Lo que entra del nombre en la elegida: su ancho menos ícono, márgenes y separación. Con
         // letra grande se corta con "…" en vez de pasarse de la pestaña.
-        val labelMax = (maxWidth / (count + SELECTED_EXTRA) * (1f + SELECTED_EXTRA) - 24.dp - IndicatorInset * 2 - IndicatorPadding * 2)
+        val baseWidth = (maxWidth / (count + SELECTED_EXTRA)).coerceAtLeast(48.dp).coerceAtMost(maxWidth / count)
+        val labelMax = (maxWidth - baseWidth * (count - 1) - 24.dp - IndicatorInset * 2 - IndicatorPadding * 2)
             .coerceAtLeast(LabelGap)
         Layout(
             content = {
                 // La marca va primero: queda detrás de los íconos.
-                Box(Modifier.clip(CircleShape).background(indicator))
+                LiquidIndicator(CircleShape, indicator, highlight)
                 tabs.forEachIndexed { index, tab ->
                     PillTab(
                         tab,
@@ -221,8 +273,12 @@ private fun PillTabs(
         ) { measurables, constraints ->
             val width = constraints.maxWidth
             val height = constraints.maxHeight
-            val unit = width / (count + SELECTED_EXTRA)
-            val widths = FloatArray(count) { unit * (1f + SELECTED_EXTRA * reveal(it)) }
+            val unit = navBaseWidth(width.toFloat(), count, 48.dp.toPx(), SELECTED_EXTRA)
+            val extra = (width - unit * count).coerceAtLeast(0f)
+            val totalReveal = (0 until count).sumOf { reveal(it).toDouble() }.toFloat()
+            val widths = FloatArray(count) {
+                unit + extra * if (totalReveal > 0.001f) reveal(it) / totalReveal else if (tabs[it] == selected) 1f else 0f
+            }
             val lefts = FloatArray(count)
             var x = 0f
             for (index in 0 until count) {
@@ -234,22 +290,17 @@ private fun PillTabs(
                 val tabWidth = (lefts[index] + widths[index]).roundToInt() - lefts[index].roundToInt()
                 measurable.measure(Constraints.fixed(tabWidth.coerceAtLeast(0), height))
             }
-            // La marca va entre la pestaña de la que sale y la siguiente, según la fracción.
-            val at = position.value.coerceIn(0f, count - 1f)
-            val from = at.toInt().coerceAtMost(count - 1)
-            val to = (from + 1).coerceAtMost(count - 1)
-            val fraction = at - from
-            val markLeft = lefts[from] + fraction * (lefts[to] - lefts[from])
-            val markWidth = widths[from] + fraction * (widths[to] - widths[from])
-            val inset = IndicatorInset.roundToPx()
+            val mark = liquidRange(
+                width.toFloat(), unit, unit + extra, startEdge.value, endEdge.value, IndicatorInset.toPx(),
+            )
             val markPlaceable = measurables[0].measure(
                 Constraints.fixed(
-                    (markWidth.roundToInt() - inset * 2).coerceAtLeast(0),
+                    (mark.end.roundToInt() - mark.start.roundToInt()).coerceAtLeast(0),
                     IndicatorHeight.roundToPx().coerceAtMost(height),
                 ),
             )
             layout(width, height) {
-                markPlaceable.placeRelative(markLeft.roundToInt() + inset, (height - markPlaceable.height) / 2)
+                markPlaceable.placeRelative(mark.start.roundToInt(), (height - markPlaceable.height) / 2)
                 tabPlaceables.forEachIndexed { index, placeable -> placeable.placeRelative(lefts[index].roundToInt(), 0) }
             }
         }
@@ -271,6 +322,7 @@ private fun PillTab(
 ) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.4f, label = "pestaña")
     val tint by animateColorAsState(if (isSelected) selectedContent else otherContent, label = "pestaña color")
+    val iconScale = animateFloatAsState(if (isSelected) 1.10f else 1f, Motion.snappy(), label = "escala ícono")
     Box(
         Modifier
             .clip(CircleShape)
@@ -281,7 +333,13 @@ private fun PillTab(
         contentAlignment = Alignment.Center,
     ) {
         Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon(tab, tint, isSelected) }
+            Box(
+                Modifier.size(24.dp).graphicsLayer {
+                    scaleX = iconScale.value
+                    scaleY = iconScale.value
+                },
+                contentAlignment = Alignment.Center,
+            ) { icon(tab, tint, isSelected) }
             Text(
                 tab.label,
                 style = MaterialTheme.typography.labelLarge,
@@ -309,18 +367,20 @@ private fun PillTab(
 @Composable
 private fun RailTabs(
     selected: NavTab,
-    position: State<Float>,
+    startEdge: State<Float>,
+    endEdge: State<Float>,
     mapEnabled: Boolean,
     selectedContent: Color,
     otherContent: Color,
     indicator: Color,
+    highlight: Color,
     onSelect: (NavTab) -> Unit,
     icon: @Composable (NavTab, Color, Boolean) -> Unit,
 ) {
     val tabs = NavTab.entries
     Layout(
         content = {
-            Box(Modifier.clip(RoundedCornerShape(20.dp)).background(indicator))
+            LiquidIndicator(RoundedCornerShape(22.dp), indicator, highlight)
             tabs.forEach { tab ->
                 RailTab(
                     tab,
@@ -342,10 +402,15 @@ private fun RailTabs(
         val height = pad * 2 + item * tabs.size + gap * (tabs.size - 1)
         val itemPlaceables = measurables.drop(1).map { it.measure(Constraints.fixed(width, item)) }
         val inset = 6.dp.roundToPx()
-        val markPlaceable = measurables[0].measure(Constraints.fixed((width - inset * 2).coerceAtLeast(0), item))
-        val at = position.value.coerceIn(0f, tabs.size - 1f)
+        val mark = liquidRange(
+            (height - pad * 2).toFloat(), (item + gap).toFloat(), item.toFloat(),
+            startEdge.value, endEdge.value, 0f,
+        )
+        val markPlaceable = measurables[0].measure(
+            Constraints.fixed((width - inset * 2).coerceAtLeast(0), (mark.end.roundToInt() - mark.start.roundToInt()).coerceAtLeast(0)),
+        )
         layout(width, height) {
-            markPlaceable.placeRelative(inset, pad + (at * (item + gap)).roundToInt())
+            markPlaceable.placeRelative(inset, pad + mark.start.roundToInt())
             itemPlaceables.forEachIndexed { index, placeable -> placeable.placeRelative(0, pad + index * (item + gap)) }
         }
     }
@@ -364,15 +429,23 @@ private fun RailTab(
 ) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.4f, label = "pestaña")
     val tint by animateColorAsState(if (isSelected) selectedContent else otherContent, label = "pestaña color")
+    val iconScale = animateFloatAsState(if (isSelected) 1.10f else 1f, Motion.snappy(), label = "escala ícono")
     Box(
         Modifier
             .clip(RoundedCornerShape(20.dp))
             .selectable(selected = isSelected, enabled = enabled, role = Role.Tab, onClick = { onSelect(tab) })
+            .semantics { contentDescription = tab.label }
             .graphicsLayer { this.alpha = alpha },
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon(tab, tint, isSelected) }
+        Column(Modifier.clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(24.dp).graphicsLayer {
+                    scaleX = iconScale.value
+                    scaleY = iconScale.value
+                },
+                contentAlignment = Alignment.Center,
+            ) { icon(tab, tint, isSelected) }
             Text(
                 tab.label,
                 style = MaterialTheme.typography.labelSmall,
@@ -384,6 +457,16 @@ private fun RailTab(
             )
         }
     }
+}
+
+/** La superficie seleccionada tiene un reflejo tenue, sin tapar ni desenfocar la iconografía. */
+@Composable
+private fun LiquidIndicator(shape: Shape, color: Color, highlight: Color) {
+    Box(
+        Modifier.clip(shape).background(color).background(
+            Brush.verticalGradient(listOf(highlight, Color.Transparent)),
+        ).border(0.7.dp, highlight, shape),
+    )
 }
 
 val NavTab.label: String
