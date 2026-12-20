@@ -56,7 +56,7 @@ class RadarChromeTest {
     private fun content(fontScale: Float = 1f, initial: Float = 3f) {
         Locale.setDefault(Locale.forLanguageTag("es-AR"))
         val rain = listOf(0f, .3f, .8f, 1.2f, 2.6f, 4f, 6f, 4f, 2.5f, 1.4f, .6f, .3f, .1f, 0f, 0f, 0f)
-        val now = 1_798_000_000L
+        val now = java.time.LocalDateTime.of(2026, 12, 20, 20, 0).toEpochSecond(java.time.ZoneOffset.UTC)
         val frames = rain.mapIndexed { i, mm ->
             RainFrame(now + (i - 3) * 3600L, FloatArray(RainMap.COLUMNS * RainMap.ROWS) { k ->
                 val x = (k % RainMap.COLUMNS - (5 + i * .14)).toDouble() / 3
@@ -95,8 +95,9 @@ class RadarChromeTest {
                                 }
                                 RadarChrome(
                                     placeName = "Córdoba", display = RadarDisplay(
-                                        source = source, time = if(index == 3) "20:00" else "23:00",
-                                        day = "domingo 20 de diciembre", relative = if(index == 3) "ahora" else "en 3 h",
+                                        source = source, time = String.format(Locale.US, "%02d:00", (20 + index - 3 + 24) % 24),
+                                        day = if (index >= 7) "lunes 21 de diciembre" else "domingo 20 de diciembre",
+                                        relative = if(index == 3) "ahora" else if(index < 3) "hace ${3-index} h" else "en ${index-3} h",
                                         center = if(source == RadarSource.OBSERVED) "Lluvia según el radar" else "Lluvia moderada · 2,6 mm",
                                         modelTimelineKnown = true),
                                     playing = playing, hasTimeline = true, atNow = index == 3, showInfo = info,

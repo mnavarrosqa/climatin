@@ -125,7 +125,7 @@ internal fun RadarChrome(
         val bottomSpace = maxOf(12.dp, LocalBottomBarSpace.current)
         val controlsHeight = minOf(
             maxHeight * (if (spec.docked) 0.77f else 0.60f),
-            (maxHeight - bottomSpace - (if (spec.zoomInHeader) 64.dp else 108.dp)).coerceAtLeast(0.dp),
+            (maxHeight - bottomSpace - (if (spec.docked && spec.zoomInHeader) 64.dp else 120.dp)).coerceAtLeast(0.dp),
         )
         val panelPosition = if (spec.docked) Alignment.BottomStart else Alignment.BottomCenter
         Column(
@@ -161,11 +161,16 @@ internal fun RadarChrome(
                 }
                 RadarMapButton(onCenter) { Icon(Icons.Rounded.LocationOn, tr("Volver al lugar", "Back to the place")) }
             }
-            if (display.source != RadarSource.LOADING) RadarLegend(display.source)
+            if (display.source != RadarSource.LOADING) RadarLegend(display.source,
+                Modifier.align(if (spec.docked && spec.zoomInHeader) Alignment.End else Alignment.Start))
         }
         if (!spec.zoomInHeader) {
-            Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // En una sola columna, ubicamos los botones dentro del espacio que deja
+            // el panel, para que no queden detrás de él si se amplía el texto.
+            val zoomPosition = if (spec.docked) Modifier.align(Alignment.CenterEnd)
+                else Modifier.align(Alignment.TopEnd).padding(top =
+                    ((maxHeight - controlsHeight - bottomSpace - 104.dp) * 0.55f).coerceAtLeast(72.dp))
+            Column(zoomPosition.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RadarMapButton(onZoomIn, canZoomIn) { Icon(Icons.Rounded.Add, tr("Acercar", "Zoom in")) }
                 RadarMapButton(onZoomOut, canZoomOut) { MinusGlyph(tr("Alejar", "Zoom out")) }
             }
