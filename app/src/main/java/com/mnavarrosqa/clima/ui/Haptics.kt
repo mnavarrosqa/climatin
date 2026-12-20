@@ -62,8 +62,10 @@ object Haptics {
      * toda la pantalla, pero sin llegar al golpe de confirmar.
      */
     fun tab(view: View) {
-        val done = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            compose(view.context, Triple(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.4f, 0))
-        if (!done) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        // La respuesta estándar respeta el ajuste de vibración táctil del sistema.
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK
+            else HapticFeedbackConstants.CLOCK_TICK,
+        )
     }
 }

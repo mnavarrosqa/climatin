@@ -44,6 +44,15 @@ App Android de clima con widgets Material You, al estilo de los Pixel.
 - **Ubicación aproximada** (`ACCESS_COARSE_LOCATION`), y opcionalmente "todo el tiempo" para que los widgets te sigan con la app cerrada.
 - **Actualización**: WorkManager cada 30 minutos, solo con conexión.
 
+## Navegación Liquid Glass
+
+La barra flotante usa el componente reutilizable `FloatingNavBar` (`ui/BottomBar.kt`), con cuatro pestañas existentes (Clima, Mapa, Ciudades y Ajustes). En ventanas de al menos 720 dp de ancho y 320 dp de alto pasa al riel lateral. Respeta las áreas seguras y el espacio reservado en el contenido (`LocalBottomBarSpace` / `LocalNavRailSpace`); el mapa conserva su estado por ubicación y la barra sigue oculta en bienvenida/comparación y al bajar en el pronóstico, excepto con TalkBack.
+
+- `LiquidNavStyle`: radio de desenfoque, opacidades sobre cielo y tema, reflejo y elevación.
+- `NavBackdrop`: reutiliza la lista de dibujo GPU del contenido anterior y desenfoca solamente detrás de la barra; en Android anterior a 12, sin aceleración o con poca RAM, se usa el acabado translúcido sin desenfoque. Puede desactivarse con `blurRadius = 0.dp` o sin proporcionar el backdrop.
+- `LiquidNavGeometry`: geometría común para el riel y la píldora. Ambos extremos del indicador se retargetean de manera independiente con resortes, incluso con selección rápida. Compose respeta la escala de animación del sistema. Se conserva la respuesta háptica estándar y las áreas táctiles de al menos 48 dp cuando hay espacio.
+- Pruebas: `./gradlew :app:testGithubDebugUnitTest --tests '*LiquidNav*'`. Incluyen geometría, selección, cambios rápidos, mapa deshabilitado y capturas de teléfono y plegable.
+
 ## Actualizaciones
 
 Cada versión nueva (cuando cambia `versionName`) se publica sola en [climatin-releases](https://github.com/mnavarrosqa/climatin-releases/releases), un repo público que solo tiene los APK. La app consulta ahí cada 3 horas como mucho (y al volver a abrirla) y avisa con una notificación dentro de la app; al tocar Actualizar la baja sola (con barra de avance) y abre el instalador de Android (la primera vez pide permitir "Instalar apps desconocidas"); también se puede buscar a mano en *Ajustes → Acerca de y actualizaciones*. La app tiene dos variantes: `github` (la que se instala a mano, con esta actualización) y `play` (para la tienda, sin el permiso de instalar apps; ahí actualiza Play).
