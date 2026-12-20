@@ -82,15 +82,19 @@ class LiquidNavUiTest {
         content(false)
         compose.onNodeWithContentDescription(NavTab.CLIMA.label).assertIsSelected()
         compose.onNodeWithContentDescription(NavTab.MAPA.label).performClick().assertIsSelected()
+        // Dispatch actual tab clicks while the animation clock is paused between frames.
+        // Restore automatic advancement before reading semantics: Robolectric can defer the
+        // final remeasurement/recomposition while the clock is manually controlled.
         compose.mainClock.autoAdvance = false
         for (tab in listOf(NavTab.AJUSTES, NavTab.CLIMA, NavTab.CIUDADES)) {
-            compose.runOnUiThread { selected.value = tab }
-            compose.mainClock.advanceTimeBy(32)
+            compose.onNodeWithContentDescription(tab.label).performClick()
+            compose.mainClock.advanceTimeByFrame()
         }
-        compose.mainClock.advanceTimeBy(1_500)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnIdle { org.junit.Assert.assertEquals(NavTab.CIUDADES, selected.value) }
         compose.onNodeWithContentDescription(NavTab.CIUDADES.label).assertIsSelected()
         compose.onRoot().captureRoboImage("build/capturas/liquid-nav-telefono.png")
-        compose.mainClock.autoAdvance = true
         compose.runOnIdle { mapEnabled.value = false }
         compose.onNodeWithContentDescription(NavTab.MAPA.label).assertIsNotEnabled()
     }
