@@ -95,7 +95,7 @@ class CapturasTest {
                 sunrise = date.atTime(6, 42).toString(),
                 sunset = date.atTime(19, 58).toString(),
                 uvIndex = 7.0,
-                precipitationProbability = listOf(10, 80, 30, 0, 5, 60, 10, 0, 20, 90)[i],
+                precipitationProbability = listOf(10, 80, 30, 0, 5, 60, 10, 0, 20, 90)[i % 10],
             )
         }
         return WeatherSnapshot(
