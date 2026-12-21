@@ -15,7 +15,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
 import com.mnavarrosqa.clima.ui.BottomBarSpace
 import com.mnavarrosqa.clima.ui.LocalBottomBarSpace
-import com.mnavarrosqa.clima.ui.NavRailSpace
+import com.mnavarrosqa.clima.ui.navRailSpace
 import com.mnavarrosqa.clima.ui.NavRailMinWidth
 import com.mnavarrosqa.clima.ui.NavTab
 import com.mnavarrosqa.clima.ui.FloatingNavBar
@@ -122,7 +122,7 @@ class CapturasTest {
                         val rail = maxWidth >= NavRailMinWidth && maxHeight >= 320.dp
                         AnimatedSky(WeatherCodes.kind(snapshot.current.code), snapshot.current.isDay, Modifier.fillMaxSize())
                         CompositionLocalProvider(LocalBottomBarSpace provides if (rail) 0.dp else BottomBarSpace) {
-                            Box(Modifier.fillMaxSize().padding(start = if (rail) NavRailSpace else 0.dp)) {
+                            Box(Modifier.fillMaxSize().padding(start = if (rail) navRailSpace(fontScale) else 0.dp)) {
                                 ForecastContent(
                                     snapshot = snapshot, isCurrentLocation = true, error = null,
                                     onDay = {}, onOpenRadar = { _, _ -> },

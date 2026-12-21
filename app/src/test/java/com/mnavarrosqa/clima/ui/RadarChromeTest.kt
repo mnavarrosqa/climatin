@@ -78,7 +78,7 @@ class RadarChromeTest {
                         val index = selected.roundToInt().coerceIn(0, frames.lastIndex)
                         val source = radarSourceFor(frames[index].epochSeconds, index in 1..3, now)
                         CompositionLocalProvider(LocalBottomBarSpace provides if (rail) 0.dp else BottomBarSpace) {
-                            Box(Modifier.fillMaxSize().padding(start = if (rail) NavRailSpace else 0.dp)) {
+                            Box(Modifier.fillMaxSize().padding(start = if (rail) navRailSpace(fontScale) else 0.dp)) {
                                 Canvas(Modifier.fillMaxSize()) {
                                     drawRect(Color(0xFF1B232C))
                                     // Basemap esquemático fijo; el overlay usa la paleta real de RainMap.

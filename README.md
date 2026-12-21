@@ -114,6 +114,6 @@ Pruebas: `AdaptiveForecastTest` cubre umbrales, orden, visibilidad, continuidad 
 
 La fuente se identifica explícitamente (RainViewer: señal observada; Open-Meteo: estimación o pronóstico). La leyenda del radar no promete milímetros por hora; las barras de la línea de tiempo siempre son estimaciones del modelo. Se mantienen el gesto de pellizco, doble toque, consulta de puntos, agregar ciudades, reintento y botón Ahora. No se interpreta un punto fuera de cobertura como seco.
 
-Transiciones de fuente y ayuda usan Compose y los resortes compartidos; la reproducción mantiene el fundido continuo existente. Si el sistema desactiva animaciones, inicia en pausa y la reproducción activada por el usuario avanza a intervalos en lugar de un bucle instantáneo. El riel admite dos renglones para fuentes grandes.
+Transiciones de fuente y ayuda usan Compose y los resortes compartidos; la reproducción mantiene el fundido continuo existente. Si el sistema desactiva animaciones, inicia en pausa y la reproducción activada por el usuario avanza a intervalos en lugar de un bucle instantáneo. El riel aumenta su ancho y el espacio reservado según la escala de fuente (hasta 2×) y admite dos renglones para fuentes grandes.
 
 `RadarPresentationTest` cubre fuente, cobertura y tamaño de panel. `RadarChromeTest` prueba selección de hora, reproducción/pausa, Ahora, ayuda, zoom y regreso al centro, y genera capturas de teléfono, plegable, apaisado y plegable con letra grande con controles reales y un mapa esquemático/lluvia sintética (sin red).

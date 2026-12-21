@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -78,10 +79,10 @@ val BottomBarSpace: Dp = BarHeight + 24.dp
 val NavRailMinWidth: Dp = 720.dp
 
 /** Ancho del riel. */
-private val NavRailWidth: Dp = 72.dp
+internal fun navRailWidth(fontScale: Float): Dp = 72.dp * fontScale.coerceIn(1f, 2f)
 
 /** Ancho del riel más sus márgenes. */
-val NavRailSpace: Dp = NavRailWidth + 24.dp
+internal fun navRailSpace(fontScale: Float): Dp = navRailWidth(fontScale) + 24.dp
 
 /**
  * Lo que ocupa el riel del lado de inicio, o 0 si la barra va abajo. La raíz ya corre el contenido
@@ -186,7 +187,7 @@ fun FloatingNavBar(
         onSelect(tab)
     }
     Surface(
-        modifier = if (vertical) modifier.width(NavRailWidth) else modifier.widthIn(max = 440.dp).fillMaxWidth(),
+        modifier = if (vertical) modifier.width(navRailWidth(LocalDensity.current.fontScale)) else modifier.widthIn(max = 440.dp).fillMaxWidth(),
         shape = RoundedCornerShape(if (vertical) 32.dp else BarHeight / 2),
         color = Color.Transparent,
         border = BorderStroke(1.dp, border),

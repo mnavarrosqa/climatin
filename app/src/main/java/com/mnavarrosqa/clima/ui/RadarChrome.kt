@@ -258,7 +258,9 @@ internal fun RadarPlaybackPanel(
                     // La fila se reordena en pantallas estrechas o con letra ampliada,
                     // sin abreviar el nombre de la fuente ni achicar las áreas táctiles.
                     val stacked = maxWidth < (295f * LocalDensity.current.fontScale.coerceIn(1f, 1.8f)).dp
-                    val glassButton = ButtonDefaults.textButtonColors(contentColor = ink.accent)
+                    val glassButton = ButtonDefaults.textButtonColors(
+                        contentColor = ink.accent, disabledContentColor = ink.variant.copy(alpha = 0.65f),
+                    )
                     @Composable
                     fun Source(modifier: Modifier = Modifier) {
                         Column(modifier) {

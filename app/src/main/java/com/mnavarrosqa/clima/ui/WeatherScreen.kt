@@ -441,7 +441,8 @@ fun WeatherRoute(
         // Pantalla ancha: la barra va de costado y no le saca alto al contenido.
         // En una ventana excepcionalmente baja, la píldora evita que el riel quede recortado.
         val rail = maxWidth >= NavRailMinWidth && maxHeight >= 320.dp
-        val railSpace by animateDpAsState(if (rail && showBar) NavRailSpace else 0.dp, Motion.gentle(), label = "riel")
+        val targetRailSpace = if (rail && showBar) navRailSpace(LocalDensity.current.fontScale) else 0.dp
+        val railSpace by animateDpAsState(targetRailSpace, Motion.gentle(), label = "riel")
         val photoBehindRail = railPhoto?.takeIf { rail && showBar && screen == "clima" }
         // Solo el fondo y la pantalla entran en la capa que reutiliza el vidrio, nunca la barra.
         Box(Modifier.fillMaxSize().then(navBackdrop?.captureModifier() ?: Modifier)) {
@@ -487,7 +488,7 @@ fun WeatherRoute(
             }
             CompositionLocalProvider(
                 LocalBottomBarSpace provides if (showBar && !rail) BottomBarSpace else 0.dp,
-                LocalNavRailSpace provides if (showBar && rail) NavRailSpace else 0.dp,
+                LocalNavRailSpace provides targetRailSpace,
             ) {
                 AnimatedContent(
                     targetState = screen,
