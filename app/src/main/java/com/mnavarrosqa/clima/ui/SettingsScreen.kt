@@ -685,40 +685,9 @@ private fun LazyListScope.appearancePage() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val current = AppIcon.current(context)
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = ClimaShapes.tile) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                AppIcon.entries.forEach { icon ->
-                    Swatch(
-                        label = icon.label,
-                        selected = icon == current,
-                        dimension = 64.dp,
-                        onClick = {
-                            if (icon != current) scope.launch { AppIcon.set(context, icon) }
-                        },
-                    ) {
-                        Image(painterResource(icon.background), contentDescription = null, modifier = Modifier.fillMaxSize())
-                        // El primer plano de un ícono adaptable tiene margen: se agranda para que
-                        // se vea como en la pantalla de inicio.
-                        Image(
-                            painterResource(icon.foreground),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = 1.45f
-                                    scaleY = 1.45f
-                                },
-                        )
-                    }
-                }
-            }
-        }
+        AppIconPicker(current = current, onSelect = { icon ->
+            scope.launch { AppIcon.set(context.applicationContext, icon) }
+        })
     }
     item {
         Hint(tr("El cambio puede tardar unos segundos. Algunas pantallas de inicio sacan el ícono viejo y hay que volver a ponerlo.", "It may take a few seconds. Some home screens remove the old icon and you'll need to add it again."))
@@ -1523,19 +1492,7 @@ private fun LazyListScope.aboutPage(viewModel: WeatherViewModel, onShowWelcome: 
         Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, shape = ClimaShapes.card) {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // El ícono de la app que está elegido, armado como en la pantalla de inicio.
-                Box(Modifier.size(72.dp).clip(CircleShape)) {
-                    Image(painterResource(appIcon.background), contentDescription = null, modifier = Modifier.fillMaxSize())
-                    Image(
-                        painterResource(appIcon.foreground),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.45f
-                                scaleY = 1.45f
-                            },
-                    )
-                }
+                LauncherIconPreview(appIcon, Modifier.size(72.dp), shape = CircleShape)
                 Spacer(Modifier.height(8.dp))
                 Text("Climatin", style = MaterialTheme.typography.headlineMedium)
                 Text(tr("Versión ${installed.first} (${installed.second})", "Version ${installed.first} (${installed.second})"), style = MaterialTheme.typography.bodyMedium)

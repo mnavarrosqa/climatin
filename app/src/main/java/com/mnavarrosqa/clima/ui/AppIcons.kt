@@ -24,7 +24,10 @@ import com.mnavarrosqa.clima.data.WeatherSnapshot
 import com.mnavarrosqa.clima.ClimaActivity
 import com.mnavarrosqa.clima.work.Outing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.annotation.DrawableRes
 import com.mnavarrosqa.clima.R
 import com.mnavarrosqa.clima.core.R as CoreR
@@ -40,11 +43,17 @@ enum class AppIcon(
     private val en: String,
     @DrawableRes val background: Int,
     @DrawableRes val foreground: Int,
+    @DrawableRes val monochrome: Int,
+    @DrawableRes val launcher: Int,
 ) {
-    MONOGRAMA(".MainActivity", "Monograma", "Monogram", CoreR.drawable.ic_launcher_background, CoreR.drawable.ic_launcher_foreground),
-    NOCHE(".IconoNoche", "Noche", "Night", R.drawable.ic_launcher_noche_background, R.drawable.ic_launcher_noche_foreground),
-    ATARDECER(".IconoAtardecer", "Atardecer", "Sunset", R.drawable.ic_launcher_atardecer_background, R.drawable.ic_launcher_atardecer_foreground),
-    CLARO(".IconoClaro", "Claro", "Light", R.drawable.ic_launcher_claro_background, R.drawable.ic_launcher_claro_foreground),
+    ATMOSFERA(".MainActivity", "Atmósfera", "Atmosphere", CoreR.drawable.ic_launcher_background, CoreR.drawable.ic_launcher_foreground, CoreR.drawable.ic_launcher_monochrome, CoreR.mipmap.ic_launcher),
+    RADAR(".IconoRadar", "Radar", "Radar", R.drawable.ic_launcher_radar_background, R.drawable.ic_launcher_radar_foreground, R.drawable.ic_launcher_radar_monochrome, R.mipmap.ic_launcher_radar),
+    BRISA(".IconoBrisa", "Brisa", "Breeze", R.drawable.ic_launcher_brisa_background, R.drawable.ic_launcher_brisa_foreground, R.drawable.ic_launcher_brisa_monochrome, R.mipmap.ic_launcher_brisa),
+    ECLIPSE(".IconoEclipse", "Eclipse", "Eclipse", R.drawable.ic_launcher_eclipse_background, R.drawable.ic_launcher_eclipse_foreground, R.drawable.ic_launcher_eclipse_monochrome, R.mipmap.ic_launcher_eclipse),
+    MONOGRAMA(".IconoClasico", "Clásico", "Classic", R.drawable.ic_launcher_clasico_background, R.drawable.ic_launcher_clasico_foreground, R.drawable.ic_launcher_clasico_monochrome, R.mipmap.ic_launcher_clasico),
+    NOCHE(".IconoNoche", "Noche", "Night", R.drawable.ic_launcher_noche_background, R.drawable.ic_launcher_noche_foreground, R.drawable.ic_launcher_clasico_monochrome, R.mipmap.ic_launcher_noche),
+    ATARDECER(".IconoAtardecer", "Atardecer", "Sunset", R.drawable.ic_launcher_atardecer_background, R.drawable.ic_launcher_atardecer_foreground, R.drawable.ic_launcher_clasico_monochrome, R.mipmap.ic_launcher_atardecer),
+    CLARO(".IconoClaro", "Claro", "Light", R.drawable.ic_launcher_claro_background, R.drawable.ic_launcher_claro_foreground, R.drawable.ic_launcher_clasico_monochrome, R.mipmap.ic_launcher_claro),
     ;
 
     val label: String get() = tr(es, en)
@@ -57,28 +66,37 @@ enum class AppIcon(
     companion object {
         /** El elegido, leído del sistema una sola vez (son llamadas al sistema) y como estado de Compose. */
         private var selected by mutableStateOf<AppIcon?>(null)
+        private val selectionMutex = Mutex()
 
         /** El que está prendido ahora; si el sistema no dice nada, el que viene por defecto. */
-        fun current(context: Context): AppIcon = selected ?: read(context).also { selected = it }
+        fun current(context: Context): AppIcon = selected ?: readEnabled(context).also { selected = it }
 
-        private fun read(context: Context): AppIcon {
+        internal fun readEnabled(context: Context): AppIcon {
             val pm = context.packageManager
             return entries.firstOrNull { icon ->
                 when (pm.getComponentEnabledSetting(icon.component(context))) {
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon == MONOGRAMA
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> icon == ATMOSFERA
                     else -> false
                 }
-            } ?: MONOGRAMA
+            } ?: ATMOSFERA
         }
 
         /** Cambia el ícono. Son varias llamadas al sistema: va fuera del hilo principal. */
         suspend fun set(context: Context, icon: AppIcon) {
-            selected = icon
-            withContext(Dispatchers.IO) { enable(context, icon) }
+            // Serializar cambios rápidos: el estado de Compose se publica solo después de
+            // cambiar los alias del sistema, antes de migrar los accesos directos.
+            selectionMutex.withLock {
+                if (current(context) == icon) return@withLock
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { enableAlias(context, icon) }
+                    selected = icon
+                    withContext(Dispatchers.IO) { updateShortcuts(context, icon) }
+                }
+            }
         }
 
-        private fun enable(context: Context, icon: AppIcon) {
+        internal fun enableAlias(context: Context, icon: AppIcon) {
             val pm = context.packageManager
             // Primero se prende el nuevo: si no, por un instante la app quedaría sin ícono.
             pm.setComponentEnabledSetting(
@@ -93,6 +111,9 @@ enum class AppIcon(
                     PackageManager.DONT_KILL_APP,
                 )
             }
+        }
+
+        private fun updateShortcuts(context: Context, icon: AppIcon) {
             // El acceso directo "Salgo ahora" queda colgado del ícono viejo: se lo pasa al nuevo.
             runCatching {
                 val shortcut = ShortcutInfoCompat.Builder(context, "salgo")

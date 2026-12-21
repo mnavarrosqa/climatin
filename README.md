@@ -7,7 +7,7 @@ App Android de clima con widgets Material You, al estilo de los Pixel.
 - **Varias ciudades**: buscador, se desliza entre ellas. En *Ciudades* (ícono de lista, arriba a la izquierda) son tarjetas con su cielo y temperatura: se quitan deslizando (con deshacer) y se reordenan manteniéndolas apretadas.
 - **Ajustes ordenados por categoría** (engranaje, arriba a la derecha): pantalla del clima, unidades, notificaciones, ubicación, fondo de pantalla, widgets y acerca de, cada una con un resumen de cómo está.
 - **Claro y oscuro**: tema del sistema, claro u oscuro, y color de acento (del fondo de pantalla con Material You, azul, verde, naranja, rosa o violeta) en *Ajustes → Apariencia*. Sobre el cielo, los íconos del sistema van siempre claros.
-- **Ícono de la app** a elección (Monograma, Noche, Atardecer o Claro), con `activity-alias`: la actividad real es `ClimaActivity` y el alias del ícono de siempre conserva el nombre `.MainActivity` para no romper los accesos de la pantalla de inicio.
+- **Ícono de la app** a elección (Atmósfera, Radar, Brisa, Eclipse, Clásico, Noche, Atardecer o Claro), con `activity-alias`: la actividad real es `ClimaActivity` y el alias del ícono de siempre conserva el nombre `.MainActivity` para no romper los accesos de la pantalla de inicio.
 - **Adaptive Weather (1.44)**: portada con encabezado de temperatura e ilustración separados, aviso climático prioritario y tarjetas translúcidas de horas y días. Cinco días visibles (tres en modo compacto), ampliables hasta 14 (7 en compacto).
 - **Pantalla del clima a medida** (*Ajustes → Pantalla del clima*): tamaño de la temperatura y qué datos van debajo, pronóstico compacto, cielo animado, reducido o quieto, fondo de cielo o foto del lugar (libre, de Wikimedia Commons, desenfocada y con el crédito del autor), y orden de las tarjetas.
 - **Apodos para las ciudades** (deslizar a la derecha en *Ciudades*): se ven en el pronóstico, los widgets y los avisos.
@@ -117,3 +117,11 @@ La fuente se identifica explícitamente (RainViewer: señal observada; Open-Mete
 Transiciones de fuente y ayuda usan Compose y los resortes compartidos; la reproducción mantiene el fundido continuo existente. Si el sistema desactiva animaciones, inicia en pausa y la reproducción activada por el usuario avanza a intervalos en lugar de un bucle instantáneo. El riel aumenta su ancho y el espacio reservado según la escala de fuente (hasta 2×) y admite dos renglones para fuentes grandes.
 
 `RadarPresentationTest` cubre fuente, cobertura y tamaño de panel. `RadarChromeTest` prueba selección de hora, reproducción/pausa, Ahora, ayuda, zoom y regreso al centro, y genera capturas de teléfono, plegable, apaisado y plegable con letra grande con controles reales y un mapa esquemático/lluvia sintética (sin red).
+
+## Atmósfera (1.46.0)
+
+La identidad principal utiliza una C de cinta azul hielo y dorado sobre cielo profundo, en vectores adaptables nativos de 108dp, sin bitmaps ni dependencias nuevas. Las máscaras las decide Android. Cada opción incluye una capa monocromática; las cuatro variantes clásicas conservan el monograma original. El icono predeterminado de teléfono y Wear OS comparte recursos en `core`. La animación de inicio usa la misma C.
+
+En Ajustes → Apariencia se muestran ocho alternativas en una grilla que adapta las columnas al ancho y tamaño de letra, con estado de selección accesible. `.MainActivity` conserva su identidad de componente y muestra Atmósfera; quien desea el antiguo Monograma puede elegir Clásico. Se conservan los alias anteriores de Noche, Atardecer y Claro y sus estados del PackageManager; los cuatro alias nuevos se desactivan por defecto. El cambio enciende el nuevo alias antes de apagar los demás y rearma los accesos directos de Salgo ahora y las ciudades. El launcher puede tardar o requerir agregar de nuevo el acceso como antes.
+
+`AppIconTest` comprueba recursos adaptables/monocromáticos, alias y selección del PackageManager. `AppIconPickerTest` comprueba selección accesible y captura teléfono, oscuro, plegable, tablet, letra grande y máscaras de vista previa. No sustituye pruebas en un launcher o Wear físico.

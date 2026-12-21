@@ -88,6 +88,55 @@
             </intent-filter>
         </activity-alias>
 
+        <activity-alias
+            android:name=".IconoRadar"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_radar"
+            android:roundIcon="@mipmap/ic_launcher_radar"
+            android:targetActivity=".ClimaActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoBrisa"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_brisa"
+            android:roundIcon="@mipmap/ic_launcher_brisa"
+            android:targetActivity=".ClimaActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoEclipse"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_eclipse"
+            android:roundIcon="@mipmap/ic_launcher_eclipse"
+            android:targetActivity=".ClimaActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoClasico"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_clasico"
+            android:roundIcon="@mipmap/ic_launcher_clasico"
+            android:targetActivity=".ClimaActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
             android:name=".widget.ClimaWidgetReceiver"
             android:exported="true"

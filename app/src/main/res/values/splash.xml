@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Pantalla de inicio: azul profundo del ícono. Antes de Android 12 se ve el ícono quieto. -->
-    <color name="splash_background">#FF173B8F</color>
+    <color name="splash_background">#FF123F75</color>
 
     <style name="Theme.Clima.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
