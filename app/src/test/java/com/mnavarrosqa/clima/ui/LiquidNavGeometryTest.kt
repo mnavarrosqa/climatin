@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiquidNavGeometryTest {
+    @Test fun railWidthAndReservedSpaceGrowWithFontScale() {
+        org.junit.Assert.assertEquals(72f, navRailWidth(1f).value, 0.001f)
+        org.junit.Assert.assertEquals(96f, navRailSpace(1f).value, 0.001f)
+        org.junit.Assert.assertEquals(108f, navRailWidth(1.5f).value, 0.001f)
+        org.junit.Assert.assertEquals(132f, navRailSpace(1.5f).value, 0.001f)
+    }
+
     @Test fun settledPhoneIndicatorAlignsWithExpandedTab() {
         val width = 300f
         val base = navBaseWidth(width, 4, 48f, 2f)

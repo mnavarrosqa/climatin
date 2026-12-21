@@ -107,3 +107,13 @@ Sin el permiso "Permitir todo el tiempo", Android no siempre entrega la ubicaci�
 Se conservan el orden y la visibilidad elegidos dentro de cada panel, el tamaño y líneas del encabezado, unidades, densidad, fondos y la barra Liquid Glass. Las filas diarias saltan a dos líneas cuando no cabe el rango; los mosaicos se apilan con poco ancho o letra grande. No hay bibliotecas nuevas. Las animaciones usan las físicas y la escala de duración de Compose, y el vidrio existente mantiene contraste sin exigir desenfoque.
 
 Pruebas: `AdaptiveForecastTest` cubre umbrales, orden, visibilidad, continuidad por clave y adaptación de filas. `CapturasTest` genera teléfono claro/oscuro, plegable claro/oscuro y con letra ampliada, tablet, e incluye el riel o cápsula con su espacio reservado.
+
+### Radar & Motion (1.45)
+
+`RadarChrome` y `RadarPlaybackPanel` reciben un `RadarDisplay` y callbacks, separados de la carga y dibujo de teselas de `RadarScreen`. El ancho útil, alto y escala de fuente deciden si el panel se acopla al inicio o flota de lado a lado; los botones de zoom pasan a la cabecera en alturas reducidas. Se reservan áreas seguras, espacio de navegación y un panel desplazable si no entra su contenido. Los estados del mapa conservan centro, escala y hora por instante al cambiar de formato o recargar el modelo.
+
+La fuente se identifica explícitamente (RainViewer: señal observada; Open-Meteo: estimación o pronóstico). La leyenda del radar no promete milímetros por hora; las barras de la línea de tiempo siempre son estimaciones del modelo. Se mantienen el gesto de pellizco, doble toque, consulta de puntos, agregar ciudades, reintento y botón Ahora. No se interpreta un punto fuera de cobertura como seco.
+
+Transiciones de fuente y ayuda usan Compose y los resortes compartidos; la reproducción mantiene el fundido continuo existente. Si el sistema desactiva animaciones, inicia en pausa y la reproducción activada por el usuario avanza a intervalos en lugar de un bucle instantáneo. El riel aumenta su ancho y el espacio reservado según la escala de fuente (hasta 2×) y admite dos renglones para fuentes grandes.
+
+`RadarPresentationTest` cubre fuente, cobertura y tamaño de panel. `RadarChromeTest` prueba selección de hora, reproducción/pausa, Ahora, ayuda, zoom y regreso al centro, y genera capturas de teléfono, plegable, apaisado y plegable con letra grande con controles reales y un mapa esquemático/lluvia sintética (sin red).

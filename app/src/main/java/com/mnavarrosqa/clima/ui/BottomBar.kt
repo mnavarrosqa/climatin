@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -78,10 +79,10 @@ val BottomBarSpace: Dp = BarHeight + 24.dp
 val NavRailMinWidth: Dp = 720.dp
 
 /** Ancho del riel. */
-private val NavRailWidth: Dp = 72.dp
+internal fun navRailWidth(fontScale: Float): Dp = 72.dp * fontScale.coerceIn(1f, 2f)
 
 /** Ancho del riel más sus márgenes. */
-val NavRailSpace: Dp = NavRailWidth + 24.dp
+internal fun navRailSpace(fontScale: Float): Dp = navRailWidth(fontScale) + 24.dp
 
 /**
  * Lo que ocupa el riel del lado de inicio, o 0 si la barra va abajo. La raíz ya corre el contenido
@@ -186,7 +187,7 @@ fun FloatingNavBar(
         onSelect(tab)
     }
     Surface(
-        modifier = if (vertical) modifier.width(NavRailWidth) else modifier.widthIn(max = 440.dp).fillMaxWidth(),
+        modifier = if (vertical) modifier.width(navRailWidth(LocalDensity.current.fontScale)) else modifier.widthIn(max = 440.dp).fillMaxWidth(),
         shape = RoundedCornerShape(if (vertical) 32.dp else BarHeight / 2),
         color = Color.Transparent,
         border = BorderStroke(1.dp, border),
@@ -397,8 +398,13 @@ private fun RailTabs(
     ) { measurables, constraints ->
         val width = constraints.maxWidth
         val pad = RailPadding.roundToPx()
-        val item = RailItemHeight.roundToPx()
         val gap = RailItemGap.roundToPx()
+        // Dos renglones para letra grande, sin que el riel se salga de una pantalla apaisada.
+        val preferred = (RailItemHeight + ((fontScale - 1f).coerceIn(0f, 0.9f) * 34).dp).roundToPx()
+        val capacity = if (constraints.hasBoundedHeight)
+            ((constraints.maxHeight - pad * 2 - gap * (tabs.size - 1)) / tabs.size).coerceAtLeast(1)
+            else preferred
+        val item = minOf(preferred, capacity)
         val height = pad * 2 + item * tabs.size + gap * (tabs.size - 1)
         val itemPlaceables = measurables.drop(1).map { it.measure(Constraints.fixed(width, item)) }
         val inset = 6.dp.roundToPx()
@@ -451,9 +457,10 @@ private fun RailTab(
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = tint,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
             )
         }
     }

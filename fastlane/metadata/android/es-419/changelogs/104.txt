@@ -1,0 +1,1 @@
+Radar & Motion: mapa de lluvia con panel flotante adaptativo, controles más claros, leyenda según la fuente y distinción entre radar observado y pronóstico. Mejoras de reproducción, consulta de puntos, letra grande y orientación horizontal. Conserva centro, zoom y hora; respeta las preferencias de movimiento del sistema. Sin cambios en las fuentes de precipitación.
