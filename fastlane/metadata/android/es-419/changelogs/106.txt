@@ -1,0 +1,1 @@
+Mapa de lluvia: el panel de abajo se puede achicar a una sola fila con la flecha, para ver más mapa, y agrandar cuando quieras. Se recuerda cómo lo dejaste.

@@ -48,6 +48,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -224,6 +230,9 @@ internal fun RadarLegend(source: RadarSource, modifier: Modifier = Modifier) {
     }
 }
 
+/** Preferencia: el panel de abajo del mapa abierto (true) o achicado a una fila. */
+private const val PANEL_OPEN = "mapa_panel_abierto"
+
 @Composable
 internal fun RadarPlaybackPanel(
     display: RadarDisplay,
@@ -244,6 +253,16 @@ internal fun RadarPlaybackPanel(
         OnSkyGlass {
             val ink = surfaceInk()
             val accent = if (display.source == RadarSource.OBSERVED) ink.accent else SkySurface.content
+            // Abierto ocupaba media pantalla y tapaba el mapa: se puede achicar a una fila y la
+            // elección se recuerda entre aperturas.
+            val context = LocalContext.current
+            val prefs = remember { context.getSharedPreferences("clima", android.content.Context.MODE_PRIVATE) }
+            var expanded by rememberSaveable { mutableStateOf(prefs.getBoolean(PANEL_OPEN, true)) }
+            val toggle = {
+                expanded = !expanded
+                prefs.edit().putBoolean(PANEL_OPEN, expanded).apply()
+            }
+            val turn by animateFloatAsState(if (expanded) 0f else 180f, Motion.snappy(), label = "flecha panel")
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.fillMaxWidth().height(3.dp)) {
@@ -263,6 +282,19 @@ internal fun RadarPlaybackPanel(
                     )
                     @Composable
                     fun Source(modifier: Modifier = Modifier) {
+                        if (!expanded) {
+                            // Compacto: fuente, hora y cuánto falta en una sola línea.
+                            Text(
+                                listOfNotNull(display.source.label, display.time, display.relative).joinToString(" · "),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ink.content,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = modifier,
+                            )
+                            return
+                        }
                         Column(modifier) {
                             AnimatedContent(targetState = display.source, transitionSpec = { Motion.tabSwitch() },
                                 label = "fuente del radar") { source ->
@@ -299,15 +331,30 @@ internal fun RadarPlaybackPanel(
                         }
                     }
                     @Composable
+                    fun Toggle() {
+                        IconButton(onClick = toggle, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (expanded) tr("Achicar el panel", "Collapse the panel")
+                                    else tr("Agrandar el panel", "Expand the panel"),
+                                tint = ink.variant,
+                                modifier = Modifier.graphicsLayer { rotationZ = turn },
+                            )
+                        }
+                    }
+                    @Composable
                     fun Now() {
                         if (hasTimeline) TextButton(onClick = onNow, enabled = !atNow || playing,
                             colors = glassButton, modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(tr("Ahora", "Now"))
                         }
                     }
-                    if (stacked) {
+                    if (stacked && expanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Source()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Source(Modifier.weight(1f))
+                                Toggle()
+                            }
                             if (hasTimeline) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Play()
                                 Spacer(Modifier.weight(1f))
@@ -316,16 +363,16 @@ internal fun RadarPlaybackPanel(
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            horizontalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 6.dp)) {
                             Play()
                             Source(Modifier.weight(1f))
-                            Now()
+                            // Achicado y angosto, "Ahora" no entra: queda la flecha para abrir.
+                            if (expanded || !stacked) Now()
+                            Toggle()
                         }
                     }
                 }
-                val contextText = display.probe?.let { tr("Punto seleccionado: ", "Selected point: ") + it }
-                    ?: display.center?.let { tr("Centro del mapa: ", "Map center: ") + it }
-                contextText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ink.content) }
+                // El error se ve siempre, aunque el panel esté achicado.
                 display.error?.let { message ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(message, style = MaterialTheme.typography.bodySmall, color = ink.content, modifier = Modifier.weight(1f))
@@ -333,6 +380,12 @@ internal fun RadarPlaybackPanel(
                             colors = ButtonDefaults.textButtonColors(contentColor = ink.accent)) { Text(tr("Reintentar", "Retry")) }
                     }
                 }
+                AnimatedVisibility(expanded, enter = expandVertically(animationSpec = Motion.gentle()) + fadeIn(),
+                    exit = shrinkVertically(animationSpec = Motion.gentle()) + fadeOut()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val contextText = display.probe?.let { tr("Punto seleccionado: ", "Selected point: ") + it }
+                    ?: display.center?.let { tr("Centro del mapa: ", "Map center: ") + it }
+                contextText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ink.content) }
                 if (hasTimeline) {
                     if (display.modelTimelineKnown) Text(tr("Lluvia estimada en el centro", "Estimated rain at map center"),
                         style = MaterialTheme.typography.labelSmall, color = ink.variant)
@@ -364,6 +417,8 @@ internal fun RadarPlaybackPanel(
                         Text("RainViewer · Open-Meteo · Esri, HERE, Garmin, © OpenStreetMap",
                             style = MaterialTheme.typography.labelSmall, color = ink.variant)
                     }
+                }
+                }
                 }
             }
         }
